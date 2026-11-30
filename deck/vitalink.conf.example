@@ -20,5 +20,10 @@ PROFILE=default
 WIFI_SAVER=0
 #STICK_HZ=30
 #DEADZONE=0.15
+# ---- v0.3 audio (vitastream USB audio plugin on the Vita) ----
+# on = play the Vita's sound through the Deck only while Vita Link is open; off = never
+AUDIO=on
+# Audio buffer in ms. Lower = less delay, too low = crackle. 30 works well.
+AUDIO_LATENCY_MS=30
 # 1 = write every command sent to ~/VitaLink/vitalink.log (for troubleshooting)
 VITALINK_LOG=0

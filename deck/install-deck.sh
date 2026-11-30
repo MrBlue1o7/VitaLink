@@ -3,7 +3,7 @@
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DEST="$HOME/VitaLink"
-echo "== Vita Link installer (v0.2)"
+echo "== Vita Link installer (v0.3)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then
@@ -17,7 +17,11 @@ if ! grep -q '^PROFILE=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.2 controls/,$p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.2 settings section to vitalink.conf"
 fi
-chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py"
+if ! grep -q '^AUDIO=' "$DEST/vitalink.conf"; then
+  { echo; sed -n '/^# ---- v0.3 audio/,/^AUDIO_LATENCY_MS=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
+  echo "Added the v0.3 audio settings to vitalink.conf"
+fi
+chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py"
 mkdir -p "$HOME/.local/share/applications"
 sed "s|@DEST@|$DEST|g" "$DEST/vitalink.desktop.in" > "$HOME/.local/share/applications/vitalink.desktop"
 chmod +x "$HOME/.local/share/applications/vitalink.desktop"

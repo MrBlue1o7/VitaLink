@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.2 - see the PS Vita screen (udcd_uvc USB video) and control the Vita
+# Vita Link v0.3 - see the PS Vita screen (udcd_uvc USB video) and control the Vita
 # (vitacompanion over Wi-Fi) from a Steam Deck or a Linux PC.
 #
 # MIT License. Copyright (c) 2026 MrBlue1o7.
@@ -13,7 +13,7 @@
 #
 # Uses PySDL2 (public domain / zlib) and SDL2 (zlib) from the bundled pysdl2-dll wheel.
 # Video is read straight from V4L2 with ctypes (no OBS code, no OpenCV).
-import argparse, collections, ctypes, errno, fcntl, glob, mmap, os, shlex, socket, sys, threading, time
+import argparse, atexit, collections, signal, ctypes, errno, fcntl, glob, mmap, os, shlex, socket, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vendor"))
@@ -21,8 +21,10 @@ if os.environ.get("VITALINK_SYSTEM_SDL") == "1":
     os.environ["PYSDL2_DLL_PATH"] = "system"
 import warnings; warnings.filterwarnings("ignore", message="Using SDL2 binaries")
 import sdl2
+sys.path.insert(0, HERE)
+from vitalink_audio import AudioRoute
 
-VERSION = "0.2"
+VERSION = "0.3"
 VITA_W, VITA_H = 960, 544
 TOUCH_W, TOUCH_H = 1920, 1088
 
@@ -697,6 +699,9 @@ class App:
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F11 ESC)"]
+        au = getattr(self, "audio", None)
+        if au: lines.append({"on": "AUDIO ON  %d MS" % au.latency, "waiting": "AUDIO WAITING FOR VITA USB AUDIO",
+                             "off": "AUDIO OFF", "error": "AUDIO ERROR - SEE LOG", "starting": "AUDIO STARTING"}.get(au.status, au.status.upper()))
         if self.a.log: lines.append("LOGGING TO VITALINK.LOG")
         if self.map_problems: lines.append(("CONF: " + self.map_problems[0])[:60])
         s = 3; lh = 8 * s
@@ -756,6 +761,15 @@ class App:
         sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
         self.open_first_pad()
         self.link.start()
+        self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
+                                log=(self.logger or (lambda m: print(m, flush=True)))).start()
+        atexit.register(self.audio.stop)
+        def on_signal(signum, frame):
+            if not self.running:          # second signal: give up waiting, but still clean up audio
+                self.audio.stop(); os._exit(1)
+            self.running = False
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, on_signal)
         print("Vita Link %s: renderer=%s host=%s pad=%s" % (VERSION, self.renderer_name, a.host,
               sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"), flush=True)
         print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
@@ -785,6 +799,7 @@ class App:
             if a.quit_after and now - t_start > a.quit_after:
                 if a.dump: self.dump(a.dump)
                 self.running = False
+        self.audio.stop()
         self.link.update({}); time.sleep(0.15); self.link.stop()
         if a.verbose:
             for entry in self.link.log:
@@ -819,6 +834,8 @@ def main():
     ap.add_argument("--log", action="store_true", help="write every command sent + pad button changes to vitalink.log")
     ap.add_argument("--log-file", default=os.path.join(HERE, "vitalink.log"))
     ap.add_argument("--print-map", action="store_true", help="show the button mapping and exit")
+    ap.add_argument("--no-audio", action="store_true", help="don't play the Vita's USB audio (vitastream) on this device")
+    ap.add_argument("--audio-latency", type=int, default=None, help="Vita audio buffer in ms (default 30)")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--no-vsync", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
@@ -833,7 +850,9 @@ def main():
     yes = lambda k: a.conf.get(k, "").lower() in ("1", "yes", "true", "on")
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")
+    a.audio = not a.no_audio and a.conf.get("AUDIO", "on").lower() not in ("0", "off", "no", "false")
     num = lambda k, f, d: f(a.conf[k]) if a.conf.get(k) else d
+    if a.audio_latency is None: a.audio_latency = num("AUDIO_LATENCY_MS", int, 30)
     if a.deadzone is None: a.deadzone = num("DEADZONE", float, 0.20 if a.wifi_saver else 0.15)
     if a.stick_hz is None: a.stick_hz = num("STICK_HZ", int, 20 if a.wifi_saver else 30)
     if a.stick_step is None: a.stick_step = num("STICK_STEP", int, 6 if a.wifi_saver else 2)
