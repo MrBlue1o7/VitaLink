@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+dist/
+out/
+*.log
+.video-mode
+.vita-screen-off

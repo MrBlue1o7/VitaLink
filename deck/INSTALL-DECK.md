@@ -1,31 +1,25 @@
 # Vita Link 0.4.4 — Steam Deck install
 
-Vita Link shows your PS Vita's screen full-screen on the Steam Deck (USB cable) and lets the Deck's
-controls drive the Vita over Wi-Fi (vitacompanion). Nothing is installed system-wide: no root,
-no pacman, no read-only changes. Everything lives in `~/VitaLink`, so SteamOS updates won't remove it.
+Vita Link shows your PS Vita's screen full screen on the Steam Deck and plays its sound, over one USB
+cable. Controls go back to the Vita over the same cable (vitastream-vitalink plugin) or over Wi-Fi
+(vitacompanion). Nothing is installed system-wide: no root, no pacman, no read-only changes. Everything
+lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
-You need: the Vita on and on the same Wi-Fi (vitacompanion running, as now), the Vita plugged into the
-Deck with your USB-C hub + micro-USB cable, and `vitalink-0.3-x86_64.tar.gz`.
+You need: the Vita set up as described in the main README, the Vita plugged into the Deck (USB-C hub or
+adapter + micro-USB cable on the Vita Slim), and `vitalink-0.4.4-x86_64.tar.gz` from the releases page.
 
-## Route A — Warpinator (no SSH)
-1. On the PC, send `~/vitalink/dist-deck/vitalink-0.3-x86_64.tar.gz` to the Deck with Warpinator.
-2. On the Deck in Desktop Mode, open **Konsole** and run:
+## Install
+1. Copy the archive to the Deck (download it in Desktop Mode, or send it with Warpinator, scp, a USB stick...).
+2. In Desktop Mode, open **Konsole** in the folder with the archive and run:
    ```
-   cd ~/Downloads/Warpinator
-   tar xzf vitalink-0.3-x86_64.tar.gz
-   ./VitaLink-0.3/install-deck.sh
+   tar xzf vitalink-0.4.4-x86_64.tar.gz
+   ./VitaLink-0.4.4/install-deck.sh
    ```
-3. Read the check lines it prints (SDL OK, Vita video, Vita commands).
+3. Read the check lines it prints (SDL OK, Vita video, Vita commands, pyusb/libusb).
 4. Add it to Steam: **Steam > Games > Add a Non-Steam Game to My Library**, tick **Vita Link**, then
    **Add Selected Programs**.
 
-## Route B — SSH from the PC (only if you've enabled sshd on the Deck)
-On the PC (replace `steamdeck` with the Deck's IP if the name doesn't resolve):
-```
-scp ~/vitalink/dist-deck/vitalink-0.3-x86_64.tar.gz deck@steamdeck:~/Downloads/
-ssh deck@steamdeck 'cd ~/Downloads && tar xzf vitalink-0.3-x86_64.tar.gz && ./VitaLink-0.3/install-deck.sh'
-```
-Then do step 4 above on the Deck (adding to Steam needs the Steam UI).
+To update, run the new version's `install-deck.sh` the same way; your `vitalink.conf` is kept.
 
 ## Controller layout (important)
 Launch Vita Link **through Steam** (Game Mode, or from your Steam library in Desktop Mode) so Steam gives
@@ -84,11 +78,9 @@ If online games still lag or kick you, set `WIFI_SAVER=1` (20×/s sticks, bigger
 For troubleshooting set `VITALINK_LOG=1`: every command and its ack time goes to `~/VitaLink/vitalink.log`.
 
 ## Good to know
-- While Vita Link is open it holds the Vita's command port; PC commands (`vitalink.sh`) wait until you quit.
-- If a button ever seems stuck after a Wi-Fi drop, quit and reopen Vita Link (it sends "release all"), or from
-  the PC: `~/vitalink/vitalink.sh cmd 'release all'`.
-- Don't press the Vita's Power button: it sleeps and drops Wi-Fi. Its own screen stays dark while USB video
-  streams (udcd_uvc_lcd_off) — that's normal.
+- While Vita Link is open it holds vitacompanion's command port (1338); other tools that use it wait until you quit.
+- If a button ever seems stuck after a Wi-Fi drop, quit and reopen Vita Link (it sends "release all").
+- Don't press the Vita's Power button while streaming: it puts the Vita to sleep and stops the stream.
 
 ## Vita audio (0.3, needs the vitastream plugin on the Vita)
 Vita Link plays the Vita's sound through the Deck **only while the app is open**. When it starts it

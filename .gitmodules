@@ -1,0 +1,4 @@
+[submodule "vita-plugin"]
+	path = vita-plugin
+	url = https://github.com/MrBlue1o7/vitastream-vitalink.git
+	branch = vitalink
