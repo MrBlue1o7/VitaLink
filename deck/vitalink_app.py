@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.1 - see the PS Vita screen (udcd_uvc USB video) and control the Vita
+# Vita Link v0.2 - see the PS Vita screen (udcd_uvc USB video) and control the Vita
 # (vitacompanion over Wi-Fi) from a Steam Deck or a Linux PC.
 #
 # MIT License. Copyright (c) 2026 MrBlue1o7.
@@ -13,7 +13,7 @@
 #
 # Uses PySDL2 (public domain / zlib) and SDL2 (zlib) from the bundled pysdl2-dll wheel.
 # Video is read straight from V4L2 with ctypes (no OBS code, no OpenCV).
-import argparse, ctypes, errno, fcntl, glob, mmap, os, socket, sys, threading, time
+import argparse, collections, ctypes, errno, fcntl, glob, mmap, os, shlex, socket, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vendor"))
@@ -22,7 +22,7 @@ if os.environ.get("VITALINK_SYSTEM_SDL") == "1":
 import warnings; warnings.filterwarnings("ignore", message="Using SDL2 binaries")
 import sdl2
 
-VERSION = "0.1"
+VERSION = "0.2"
 VITA_W, VITA_H = 960, 544
 TOUCH_W, TOUCH_H = 1920, 1088
 
@@ -69,7 +69,7 @@ def find_vita_device():
             idx = open(d + "/index").read().strip() if os.path.exists(d + "/index") else "0"
         except OSError:
             continue
-        if "psvita" in name and idx == "0":
+        if ("psvita" in name or "vitastream" in name) and idx == "0":  # udcd_uvc or the vitastream fork
             return "/dev/" + os.path.basename(d)
     return None
 
@@ -139,13 +139,24 @@ class VitaLink(threading.Thread):
     """Sends only state changes to vitacompanion (port 1338).
 
     vitacompanion serves ONE command line per TCP connection and polls accept() every 100 ms,
-    so we keep one connection pre-opened and waiting; a send then costs only ~3 ms on a LAN.
-    Several changes go out together as one ';'-joined line."""
-    STICK_INTERVAL = 1 / 60.0
+    so we keep one connection pre-opened and waiting. Several changes go out together as one
+    ';'-joined line, and only the newest stick position is ever sent (old ones are dropped).
 
-    def __init__(self, host, port=1338, dry_run=False):
+    v0.2 traffic diet (see the design notes):
+      * sticks are sent at most STICK_HZ times a second (30 by default, 60 was v0.1) and are
+        rounded to STICK_STEP so tiny wobbles don't cost a packet;
+      * if the Vita answers slowly (median > 25 ms over the last 2 s) stick updates back off to
+        20 Hz, and to 12 Hz past 45 ms, until it recovers; buttons are never delayed;
+      * we half-close the socket after sending (SHUT_WR) so the closed-connection bookkeeping
+        (TIME_WAIT) stays on the Deck instead of piling up inside the Vita's small network stack."""
+
+    def __init__(self, host, port=1338, dry_run=False, stick_hz=30, stick_step=2, logger=None):
         super().__init__(daemon=True)
         self.host, self.port, self.dry = host, port, dry_run
+        self.base_interval = 1.0 / max(1, stick_hz)
+        self.stick_interval = self.base_interval
+        self.stick_step = max(1, stick_step)
+        self.logger = logger
         self.cv = threading.Condition()
         self.desired, self.sent = {}, None  # None = unknown -> resync with "release all"
         self.sock, self.sock_t = None, 0.0
@@ -153,23 +164,54 @@ class VitaLink(threading.Thread):
         self.status, self.rtt, self.last_line, self.last_err = "connecting", None, "", ""
         self.sent_count = 0
         self.last_stick_send = 0.0
-        self.log = []
+        self.log = collections.deque(maxlen=2000)   # v0.1 kept every line forever (slow memory leak)
+        self.acks = collections.deque(maxlen=4000)  # (monotonic time, ms)
+        self.backoff_level = 0
+        self.errors = 0
 
     def update(self, desired):
         with self.cv:
             if desired != self.desired:
                 self.desired = dict(desired); self.cv.notify()
 
+    # -- stats for the overlay
+    def stats(self, window=5.0):
+        now = time.monotonic()
+        ms = sorted(v for t, v in self.acks if now - t <= window)
+        if not ms:
+            return None, None, 0.0
+        return ms[len(ms) // 2], ms[-1], len(ms) / window
+
+    def _adapt(self, now):
+        ms = sorted(v for t, v in self.acks if now - t <= 2.0)
+        med = ms[len(ms) // 2] if len(ms) >= 4 else 0
+        level = 2 if med > 45 else 1 if med > 25 else 0
+        if level != self.backoff_level and self.logger:
+            self.logger("backoff level %d -> %d (median ack %.1f ms over 2 s)" % (self.backoff_level, level, med))
+        self.backoff_level = level
+        self.stick_interval = max(self.base_interval, (0, 1 / 20.0, 1 / 12.0)[level])
+
+    def _quant(self, v):
+        q = self.stick_step
+        if v is None or q <= 1:
+            return v
+        f = lambda c: 128 if abs(c - 128) < q else min(255, max(0, int(round(c / q)) * q)) if 0 < c < 255 else c
+        return (f(v[0]), f(v[1]))
+
     def _diff(self, now):
         want, have = self.desired, (self.sent or {})
         cmds = [] if self.sent is not None else ["release all"]
-        stick_ok = now - self.last_stick_send >= self.STICK_INTERVAL
+        stick_ok = now - self.last_stick_send >= self.stick_interval
         new = dict(have)
         for k in sorted(set(want) | set(have)):
             w, h = want.get(k), have.get(k)
+            kind, name = k.split(":", 1)
+            if w is False: w = None  # "not pressed" == absent
+            if kind == "stick":
+                w = self._quant(w)
             if w == h:
                 continue
-            kind, name = k.split(":", 1)
+            # a moving stick waits for its time slot; a stick going back to centre never waits
             if kind == "stick" and w is not None and h is not None and not stick_ok:
                 continue
             if kind == "btn":
@@ -179,7 +221,7 @@ class VitaLink(threading.Thread):
                 self.last_stick_send = now
             else:  # touch: "front-touch 0" / "rear-touch 2"
                 cmds.append("release %s" % name if w is None else "press %s %d %d" % (name, w[0], w[1]))
-            if w is None or w is False:
+            if w is None:
                 new.pop(k, None)
             else:
                 new[k] = w
@@ -201,6 +243,10 @@ class VitaLink(threading.Thread):
     def _send_line(self, line):
         t0 = time.perf_counter()
         self.sock.sendall(line.encode())
+        try:
+            self.sock.shutdown(socket.SHUT_WR)  # tested on the real Vita: reply still arrives
+        except OSError:
+            pass
         reply = b""
         self.sock.settimeout(1.5)
         while True:
@@ -221,6 +267,7 @@ class VitaLink(threading.Thread):
                 cmds, new = self._diff(now)
                 if cmds:
                     line = "; ".join(cmds); self.log.append(line); print("[dry-run]", line, flush=True)
+                    if self.logger: self.logger("dry-run | %s" % line)
                     self.sent, self.last_line, self.status, self.sent_count = new, line, "dry-run", self.sent_count + 1
                 continue
             if self.sock is None:
@@ -229,13 +276,16 @@ class VitaLink(threading.Thread):
                 try:
                     self._connect(); backoff = 0.0
                     if self.status != "ok":
+                        if self.logger: self.logger("connected to %s:%d" % (self.host, self.port))
                         self.status = "ok"
                 except OSError as e:
+                    if self.status != "offline" and self.logger: self.logger("offline: %s" % e)
                     self.status, self.last_err, self.sent = "offline", str(e), None
                     backoff = now + 1.0
                     continue
             elif now - self.sock_t > 10.0:  # vitacompanion drops idle clients after 15 s
                 self._drop(); continue
+            self._adapt(now)
             cmds, new = self._diff(now)
             if not cmds:
                 continue
@@ -243,11 +293,16 @@ class VitaLink(threading.Thread):
             try:
                 rtt, reply = self._send_line(line)
                 self.rtt = rtt if self.rtt is None else self.rtt * 0.8 + rtt * 0.2
+                self.acks.append((time.monotonic(), rtt))
                 self.sent, self.last_line, self.sent_count = new, line.strip(), self.sent_count + 1
-                self.log.append((line.strip(), round(rtt, 1), reply.strip().replace("\n", " | ")))
+                rs = reply.strip().replace("\n", " | ")
+                self.log.append((line.strip(), round(rtt, 1), rs))
+                if self.logger: self.logger("%6.1f ms | %s | %s" % (rtt, line.strip(), rs))
                 if "rror" in reply:
                     self.last_err = reply.strip()[:80]
             except OSError as e:
+                self.errors += 1
+                if self.logger: self.logger("send failed (%s) | %s" % (e, line.strip()))
                 self._drop(); self.status, self.last_err, self.sent = "reconnecting", str(e), None
 
     def stop(self):
@@ -256,6 +311,24 @@ class VitaLink(threading.Thread):
             try:
                 self._drop(); self._connect(); self._send_line("release all\n")
             except OSError:
+                pass
+
+class FileLog:
+    """--log: one line per command sent (time, ack ms, command, Vita's reply) and every pad
+    button change, in ~/VitaLink/vitalink.log. Rotates to vitalink.log.1 at 5 MB."""
+    def __init__(self, path):
+        self.path, self.lock = path, threading.Lock()
+        self.f = open(path, "a", buffering=1)
+        self("=== Vita Link %s started (pid %d) ===" % (VERSION, os.getpid()))
+    def __call__(self, msg):
+        t = time.time()
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + ".%03d" % int((t % 1) * 1000)
+        with self.lock:
+            try:
+                self.f.write("%s %s\n" % (stamp, msg))
+                if self.f.tell() > 5 * 1024 * 1024:
+                    self.f.close(); os.replace(self.path, self.path + ".1"); self.f = open(self.path, "a", buffering=1)
+            except (OSError, ValueError):
                 pass
 
 # ----------------------------------------------------------------------------- tiny bitmap font
@@ -284,20 +357,100 @@ def draw_text(ren, x, y, text, s=3, color=(255, 255, 255)):
         sdl2.SDL_RenderFillRects(ren, arr, len(rects))
 
 # ----------------------------------------------------------------------------- input mapping
-PAD_BUTTONS = [  # SDL GameController button -> Vita button
-    (sdl2.SDL_CONTROLLER_BUTTON_A, "cross"), (sdl2.SDL_CONTROLLER_BUTTON_B, "circle"),
-    (sdl2.SDL_CONTROLLER_BUTTON_X, "square"), (sdl2.SDL_CONTROLLER_BUTTON_Y, "triangle"),
-    (sdl2.SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "l"), (sdl2.SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "r"),
-    (sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP, "up"), (sdl2.SDL_CONTROLLER_BUTTON_DPAD_DOWN, "down"),
-    (sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT, "left"), (sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "right"),
-    (sdl2.SDL_CONTROLLER_BUTTON_START, "start"),
-]
-# PS TV convention: L2/R2 = rear touch upper-left/right, L3/R3 = rear touch lower-left/right
-REAR_ZONES = {"L2": (0, 480, 272), "R2": (1, 1440, 272), "L3": (2, 480, 816), "R3": (2, 1440, 816)}
+# Deck/pad control names used in vitalink.conf (MAP_<NAME>=...). These are the *SDL* buttons the
+# app sees, i.e. AFTER Steam Input: remap in Steam and the app follows automatically.
+PAD_NAMES = {
+    "A": sdl2.SDL_CONTROLLER_BUTTON_A, "B": sdl2.SDL_CONTROLLER_BUTTON_B, "X": sdl2.SDL_CONTROLLER_BUTTON_X,
+    "Y": sdl2.SDL_CONTROLLER_BUTTON_Y, "LB": sdl2.SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+    "RB": sdl2.SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "L3": sdl2.SDL_CONTROLLER_BUTTON_LEFTSTICK,
+    "R3": sdl2.SDL_CONTROLLER_BUTTON_RIGHTSTICK, "START": sdl2.SDL_CONTROLLER_BUTTON_START,
+    "DPAD_UP": sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP, "DPAD_DOWN": sdl2.SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+    "DPAD_LEFT": sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT, "DPAD_RIGHT": sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT,
+    "PADDLE1": sdl2.SDL_CONTROLLER_BUTTON_PADDLE1, "PADDLE2": sdl2.SDL_CONTROLLER_BUTTON_PADDLE2,
+    "PADDLE3": sdl2.SDL_CONTROLLER_BUTTON_PADDLE3, "PADDLE4": sdl2.SDL_CONTROLLER_BUTTON_PADDLE4,
+    "LT": "TRIGGERLEFT", "RT": "TRIGGERRIGHT",  # analog triggers, "pressed" past TRIGGER_THRESHOLD
+}
+TRIGGER_THRESHOLD = 16000  # of 32767 (about half pull)
+# Vita targets. Buttons are vitacompanion names. IMPORTANT (v0.2 finding): the Vita's real L/R
+# shoulder buttons are the L1/R1 bits when injected through kernel button emulation; vitacompanion's
+# "l"/"r" are the 0x100/0x200 bits (L2/R2 on a PS TV), which ordinary Vita games ignore.
+VITA_BUTTONS = {"cross", "circle", "square", "triangle", "up", "down", "left", "right", "start", "select",
+                "ps", "l1", "r1", "l", "r", "l2", "r2", "l3", "r3"}
+REAR_ZONES = {"rear-ul": (0, 480, 272), "rear-ur": (1, 1440, 272), "rear-ll": (2, 480, 816), "rear-lr": (2, 1440, 816)}
+FRONT_SLOT = 2  # mapped front-screen taps use touch slot 2 (fingers then get slots 0-1)
+PROFILES = {
+    # default: Vita L/R on the Deck bumpers, rear touch on the triggers and stick clicks (PS TV style)
+    "default": {"A": "cross", "B": "circle", "X": "square", "Y": "triangle", "LB": "l1", "RB": "r1",
+                "LT": "rear-ul", "RT": "rear-ur", "L3": "rear-ll", "R3": "rear-lr", "START": "start",
+                "DPAD_UP": "up", "DPAD_DOWN": "down", "DPAD_LEFT": "left", "DPAD_RIGHT": "right",
+                "PADDLE1": "ps"},
+    # shooter: fire/aim on the triggers (CoD Declassified, Killzone, Resistance, Uncharted...),
+    # rear touch on the bumpers (CoD: hold breath)
+    "shooter": {"LT": "l1", "RT": "r1", "LB": "rear-ul", "RB": "rear-ur"},
+    # classic: exactly what v0.1 sent (L/R as vitacompanion "l"/"r"), for comparison tests
+    "classic": {"LB": "l", "RB": "r"},
+}
+
+def parse_target(spec):
+    """'r1' / 'l1+l' / 'rear-ul' / 'front:960,544' / 'none' -> list of ('btn', name) / ('touch', key, (x, y))."""
+    out = []
+    for tok in spec.replace("+", " ").split():
+        tok = tok.lower()
+        if tok in ("none", "-", "off"):
+            continue
+        if tok in VITA_BUTTONS:
+            out.append(("btn", tok))
+        elif tok in REAR_ZONES:
+            slot, x, y = REAR_ZONES[tok]; out.append(("touch", "touch:rear-touch %d" % slot, (x, y)))
+        elif tok.startswith("front:"):
+            x, y = (int(v) for v in tok[6:].split(","))
+            out.append(("touch", "touch:front-touch %d" % FRONT_SLOT, (min(TOUCH_W - 1, x), min(TOUCH_H - 1, y))))
+        else:
+            raise ValueError("unknown Vita target %r" % tok)
+    return out
+
+def read_conf(path):
+    """Reads simple KEY=VALUE lines from vitalink.conf (the same file the launcher sources)."""
+    conf = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                try: v = " ".join(shlex.split(v, comments=True))
+                except ValueError: v = v.strip().strip('"\'')
+                conf[k.strip()] = v
+    except OSError:
+        pass
+    return conf
+
+def build_mapping(conf, profile=None):
+    """Profile first, then any MAP_<NAME> lines on top. Returns ({name: targets}, problems)."""
+    profile = (profile or conf.get("PROFILE") or "default").lower()
+    problems = []
+    if profile not in PROFILES:
+        problems.append("unknown PROFILE %r, using default" % profile); profile = "default"
+    spec = dict(PROFILES["default"]); spec.update(PROFILES[profile])
+    for k, v in conf.items():
+        if k.startswith("MAP_"):
+            name = k[4:].upper()
+            if name not in PAD_NAMES:
+                problems.append("unknown control %s" % k); continue
+            spec[name] = v
+    mapping = {}
+    for name, v in spec.items():
+        try: mapping[name] = parse_target(v)
+        except ValueError as e:
+            problems.append("%s: %s, kept %s" % (name, e, PROFILES["default"].get(name, "none")))
+            mapping[name] = parse_target(PROFILES["default"].get(name, "none"))
+    return profile, mapping, problems
+
 KEYMAP = {  # PC keyboard -> Vita button
     sdl2.SDLK_UP: "up", sdl2.SDLK_DOWN: "down", sdl2.SDLK_LEFT: "left", sdl2.SDLK_RIGHT: "right",
     sdl2.SDLK_z: "cross", sdl2.SDLK_x: "circle", sdl2.SDLK_c: "square", sdl2.SDLK_v: "triangle",
-    sdl2.SDLK_q: "l", sdl2.SDLK_e: "r", sdl2.SDLK_RETURN: "start", sdl2.SDLK_BACKSPACE: "select", sdl2.SDLK_h: "ps",
+    sdl2.SDLK_q: "l1", sdl2.SDLK_e: "r1", sdl2.SDLK_RETURN: "start", sdl2.SDLK_BACKSPACE: "select", sdl2.SDLK_h: "ps",
 }
 STICK_KEYS = {"left-stick": (sdl2.SDLK_a, sdl2.SDLK_d, sdl2.SDLK_w, sdl2.SDLK_s),
               "right-stick": (sdl2.SDLK_j, sdl2.SDLK_l, sdl2.SDLK_i, sdl2.SDLK_k)}
@@ -317,7 +470,17 @@ def stick_value(x, y, deadzone):
 class App:
     def __init__(self, a):
         self.a = a
-        self.link = VitaLink(a.host, a.port, dry_run=a.dry_run)
+        self.logger = FileLog(a.log_file) if a.log else None
+        self.profile, self.mapping, problems = build_mapping(a.conf, a.profile)
+        self.link = VitaLink(a.host, a.port, dry_run=a.dry_run, stick_hz=a.stick_hz, stick_step=a.stick_step,
+                             logger=self.logger)
+        self.map_problems = problems
+        for p in problems: print("vitalink.conf:", p, flush=True)
+        if self.logger:
+            self.logger("profile %s, stick %d Hz step %d, deadzone %.2f%s" % (self.profile, a.stick_hz, a.stick_step,
+                        a.deadzone, ", WIFI SAVER" if a.wifi_saver else ""))
+            for name in sorted(self.mapping):
+                self.logger("map %s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s@%d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in self.mapping[name]) or "none"))
         self.cap, self.cap_err, self.next_cap_try = None, "", 0.0
         self.overlay = True; self.overlay_until = time.monotonic() + 6
         self.smooth = a.smooth
@@ -327,6 +490,7 @@ class App:
         self.pad = None
         self.sel_down_t = None; self.sel_combo = False; self.sel_tap_until = 0.0
         self.prev_pad = {}
+        self.prev_named = {}
         self.exit_hold_t = None
         self.running = True
         self.fps, self.frames, self.fps_t, self.age_ms = 0.0, 0, time.monotonic(), None
@@ -463,7 +627,7 @@ class App:
             if x or y:
                 d["stick:" + stick] = (int(128 + x * 127.5) if x > 0 else (0 if x < 0 else 128),
                                        int(128 + y * 127.5) if y > 0 else (0 if y < 0 else 128))
-        rear = {}
+        touch_map = {}
         if self.pad:
             gb = lambda b: sdl2.SDL_GameControllerGetButton(self.pad, b) == 1
             ga = lambda ax: sdl2.SDL_GameControllerGetAxis(self.pad, ax)
@@ -484,47 +648,57 @@ class App:
             else:
                 if self.sel_down_t is not None and not self.sel_combo: self.tap("select", now)
                 self.sel_down_t, self.exit_hold_t = None, None
-            for b, n in PAD_BUTTONS:
-                if sel and b in combo_btns:
+            combo_names = ("X", "Y", "A", "START")
+            for name, targets in self.mapping.items():
+                src = PAD_NAMES[name]
+                if isinstance(src, str):
+                    on = ga(getattr(sdl2, "SDL_CONTROLLER_AXIS_" + src)) > TRIGGER_THRESHOLD
+                else:
+                    on = gb(src)
+                    if sel and name in combo_names:
+                        on = False
+                if self.logger and on != self.prev_named.get(name, False):
+                    self.logger("pad %s %s" % (name, "down" if on else "up"))
+                self.prev_named[name] = on
+                if not on:
                     continue
-                if gb(b): btn(n)
-            if gb(sdl2.SDL_CONTROLLER_BUTTON_PADDLE1):  # raw Deck back paddle R4 -> PS (if SDL sees it)
-                btn("ps")
-            for b in [x for x, _ in PAD_BUTTONS] + [sdl2.SDL_CONTROLLER_BUTTON_BACK]:
+                for t in targets:
+                    if t[0] == "btn": btn(t[1])
+                    else: touch_map[t[1]] = t[2]
+            for b in [x for x in PAD_NAMES.values() if not isinstance(x, str)] + [sdl2.SDL_CONTROLLER_BUTTON_BACK]:
                 self.prev_pad[b] = gb(b)
             for stick, ax, ay in (("left-stick", sdl2.SDL_CONTROLLER_AXIS_LEFTX, sdl2.SDL_CONTROLLER_AXIS_LEFTY),
                                   ("right-stick", sdl2.SDL_CONTROLLER_AXIS_RIGHTX, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)):
                 v = stick_value(ga(ax), ga(ay), self.a.deadzone)
                 if v: d["stick:" + stick] = v
-            if ga(sdl2.SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000: rear["L2"] = True
-            if ga(sdl2.SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000: rear["R2"] = True
-            if gb(sdl2.SDL_CONTROLLER_BUTTON_LEFTSTICK): rear["L3"] = True
-            if gb(sdl2.SDL_CONTROLLER_BUTTON_RIGHTSTICK): rear["R3"] = True
         for n, until in list(self.tap_until.items()):
             if now < until: btn(n)
             else: del self.tap_until[n]
-        for z in rear:
-            slot, x, y = REAR_ZONES[z]
-            d["touch:rear-touch %d" % slot] = (x, y)
         rp = self.mouse_rear or next(iter(self.trackpad.values()), None)
         if rp: d["touch:rear-touch 3"] = rp
         slots = list(self.fingers.values())[:3]
         for i, pos in enumerate(slots):
             d["touch:front-touch %d" % i] = pos
         if self.mouse_front: d["touch:front-touch 3"] = self.mouse_front
+        d.update(touch_map)  # mapped rear zones / front taps win over fingers on the same slot
         return d
 
     # -- drawing
     def draw_overlay(self, now):
         lk = self.link
+        med, mx, rate = lk.stats()
         net = {"ok": "NET OK", "dry-run": "NET DRY-RUN", "offline": "NET OFFLINE", "reconnecting": "NET RECONNECTING",
                "connecting": "NET CONNECTING"}.get(lk.status, lk.status.upper())
         lines = ["VITA LINK %s  %s" % (VERSION, self.a.host),
-                 "%s  CMD %s MS" % (net, "%.1f" % lk.rtt if lk.rtt else "--"),
+                 "%s  ACK %s" % (net, ("%.0f/%.0f MS (MED/MAX 5S)  %.0f SENDS/S" % (med, mx, rate)) if med is not None else "-- MS"),
+                 "STICK %d HZ%s  PROFILE %s%s" % (round(1 / lk.stick_interval), ("  BACKOFF %d" % lk.backoff_level) if lk.backoff_level else "",
+                                                 self.profile.upper(), "  WIFI SAVER" if self.a.wifi_saver else ""),
                  ("VIDEO %.0f FPS  AGE %s MS" % (self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F11 ESC)"]
+        if self.a.log: lines.append("LOGGING TO VITALINK.LOG")
+        if self.map_problems: lines.append(("CONF: " + self.map_problems[0])[:60])
         s = 3; lh = 8 * s
         bw = max(len(l) for l in lines) * 4 * s + 24; bh = len(lines) * lh + 16
         sdl2.SDL_SetRenderDrawBlendMode(self.ren, sdl2.SDL_BLENDMODE_BLEND)
@@ -532,8 +706,17 @@ class App:
         sdl2.SDL_RenderFillRect(self.ren, sdl2.SDL_Rect(10, 10, bw, bh))
         for i, l in enumerate(lines):
             col = (255, 255, 255)
-            if i == 1: col = (120, 255, 120) if lk.status in ("ok", "dry-run") else (255, 140, 100)
+            if i == 1: col = (120, 255, 120) if lk.status in ("ok", "dry-run") and (med or 0) < 25 else (255, 220, 90) if lk.status == "ok" and (med or 0) < 45 else (255, 140, 100)
+            if i == 2 and lk.backoff_level: col = (255, 220, 90)
             draw_text(self.ren, 22, 18 + i * lh, l, s, col)
+
+    def draw_badge(self):
+        lk = self.link
+        if lk.status not in ("ok", "dry-run"): msg = "VITA NET " + lk.status.upper()
+        elif lk.backoff_level >= 2: msg = "WIFI SLOW"
+        else: return
+        w = ctypes.c_int(); sdl2.SDL_GetRendererOutputSize(self.ren, ctypes.byref(w), None)
+        draw_text(self.ren, w.value - len(msg) * 8 - 12, 10, msg, 2, (255, 140, 100))
 
     def render(self, now):
         sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 255)
@@ -552,6 +735,8 @@ class App:
             sdl2.SDL_RenderFillRect(self.ren, sdl2.SDL_Rect(int(px) - 1, int(py) - 8, 3, 17))
         if self.overlay or now < self.overlay_until:
             self.draw_overlay(now)
+        else:
+            self.draw_badge()
 
     def run(self):
         a = self.a
@@ -573,6 +758,10 @@ class App:
         self.link.start()
         print("Vita Link %s: renderer=%s host=%s pad=%s" % (VERSION, self.renderer_name, a.host,
               sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"), flush=True)
+        print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
+              " wifi-saver" if a.wifi_saver else "", " log=" + a.log_file if a.log else ""), flush=True)
+        if self.logger:
+            self.logger("pad: %s" % (sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"))
         t_start = time.monotonic()
         ev = sdl2.SDL_Event()
         pending = sorted(self.test_events)
@@ -617,11 +806,19 @@ def main():
     ap = argparse.ArgumentParser(description="Vita Link: Vita screen + controls on a Steam Deck / PC")
     ap.add_argument("--host", default=os.environ.get("VITA_IP", "192.168.1.100"))
     ap.add_argument("--port", type=int, default=1338)
-    ap.add_argument("--device", help="force /dev/videoN (default: find 'PSVita')")
+    ap.add_argument("--device", help="force /dev/videoN (default: find 'PSVita' or 'vitastream')")
     ap.add_argument("--fps", type=int, default=60)
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--smooth", action="store_true", help="smooth (linear) scaling; default nearest")
-    ap.add_argument("--deadzone", type=float, default=0.15)
+    ap.add_argument("--deadzone", type=float, default=None, help="stick deadzone 0-1 (default 0.15, Wi-Fi saver 0.20)")
+    ap.add_argument("--stick-hz", type=int, default=None, help="max stick updates per second (default 30; v0.1 was 60)")
+    ap.add_argument("--stick-step", type=int, default=None, help="round stick values to this step of 0-255 (default 2)")
+    ap.add_argument("--wifi-saver", action="store_true", help="lighter Wi-Fi use: 20 Hz sticks, step 6, deadzone 0.20")
+    ap.add_argument("--profile", help="button layout: default, shooter or classic (overrides PROFILE in vitalink.conf)")
+    ap.add_argument("--conf", default=os.path.join(HERE, "vitalink.conf"), help="settings file (MAP_*, PROFILE)")
+    ap.add_argument("--log", action="store_true", help="write every command sent + pad button changes to vitalink.log")
+    ap.add_argument("--log-file", default=os.path.join(HERE, "vitalink.log"))
+    ap.add_argument("--print-map", action="store_true", help="show the button mapping and exit")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--no-vsync", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
@@ -632,6 +829,24 @@ def main():
     ap.add_argument("--test-keys", default="", help=argparse.SUPPRESS)  # e.g. "1.0:down:DOWN,1.1:up:DOWN"
     a = ap.parse_args()
     a.size = tuple(int(v) for v in a.size.lower().split("x"))
+    a.conf = read_conf(a.conf)
+    yes = lambda k: a.conf.get(k, "").lower() in ("1", "yes", "true", "on")
+    a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
+    a.log = a.log or yes("VITALINK_LOG")
+    num = lambda k, f, d: f(a.conf[k]) if a.conf.get(k) else d
+    if a.deadzone is None: a.deadzone = num("DEADZONE", float, 0.20 if a.wifi_saver else 0.15)
+    if a.stick_hz is None: a.stick_hz = num("STICK_HZ", int, 20 if a.wifi_saver else 30)
+    if a.stick_step is None: a.stick_step = num("STICK_STEP", int, 6 if a.wifi_saver else 2)
+    if a.print_map:
+        prof, mapping, problems = build_mapping(a.conf, a.profile)
+        print("profile:", prof)
+        for name in PAD_NAMES:
+            if name in mapping:
+                print("  %-10s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s %d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in mapping[name]) or "none"))
+        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, hold Select+Start exit")
+        for p in problems: print("problem:", p)
+        print("sticks: %d Hz, step %d, deadzone %.2f%s" % (a.stick_hz, a.stick_step, a.deadzone, "  (Wi-Fi saver)" if a.wifi_saver else ""))
+        return 1 if problems else 0
     app = App(a)
     for item in filter(None, a.test_keys.split(",")):
         t, kind, name = item.split(":")

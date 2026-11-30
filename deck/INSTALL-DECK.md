@@ -1,19 +1,19 @@
-# Vita Link 0.1 — Steam Deck install
+# Vita Link 0.2 — Steam Deck install
 
 Vita Link shows your PS Vita's screen full-screen on the Steam Deck (USB cable) and lets the Deck's
 controls drive the Vita over Wi-Fi (vitacompanion). Nothing is installed system-wide: no root,
 no pacman, no read-only changes. Everything lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
 You need: the Vita on and on the same Wi-Fi (vitacompanion running, as now), the Vita plugged into the
-Deck with your USB-C hub + micro-USB cable, and `vitalink-0.1-x86_64.tar.gz`.
+Deck with your USB-C hub + micro-USB cable, and `vitalink-0.2-x86_64.tar.gz`.
 
 ## Route A — Warpinator (no SSH)
-1. On the PC, send `~/vitalink/dist-deck/vitalink-0.1-x86_64.tar.gz` to the Deck with Warpinator.
+1. On the PC, send `~/vitalink/dist-deck/vitalink-0.2-x86_64.tar.gz` to the Deck with Warpinator.
 2. On the Deck in Desktop Mode, open **Konsole** and run:
    ```
    cd ~/Downloads/Warpinator
-   tar xzf vitalink-0.1-x86_64.tar.gz
-   ./VitaLink-0.1/install-deck.sh
+   tar xzf vitalink-0.2-x86_64.tar.gz
+   ./VitaLink-0.2/install-deck.sh
    ```
 3. Read the check lines it prints (SDL OK, Vita video, Vita commands).
 4. Add it to Steam: **Steam > Games > Add a Non-Steam Game to My Library**, tick **Vita Link**, then
@@ -22,8 +22,8 @@ Deck with your USB-C hub + micro-USB cable, and `vitalink-0.1-x86_64.tar.gz`.
 ## Route B — SSH from the PC (only if you've enabled sshd on the Deck)
 On the PC (replace `steamdeck` with the Deck's IP if the name doesn't resolve):
 ```
-scp ~/vitalink/dist-deck/vitalink-0.1-x86_64.tar.gz deck@steamdeck:~/Downloads/
-ssh deck@steamdeck 'cd ~/Downloads && tar xzf vitalink-0.1-x86_64.tar.gz && ./VitaLink-0.1/install-deck.sh'
+scp ~/vitalink/dist-deck/vitalink-0.2-x86_64.tar.gz deck@steamdeck:~/Downloads/
+ssh deck@steamdeck 'cd ~/Downloads && tar xzf vitalink-0.2-x86_64.tar.gz && ./VitaLink-0.2/install-deck.sh'
 ```
 Then do step 4 above on the Deck (adding to Steam needs the Steam UI).
 
@@ -39,7 +39,7 @@ keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Stea
 | Deck | Vita |
 |---|---|
 | A / B / X / Y | Cross / Circle / Square / Triangle |
-| L1 / R1 | L / R |
+| L1 / R1 (bumpers) | L / R (sent as the Vita's real shoulder buttons, new in 0.2) |
 | D-pad, Start | D-pad, Start |
 | Select (tap) | Select (sent when you let go) |
 | Left / right stick | Left / right stick (deadzone 15%) |
@@ -52,7 +52,34 @@ keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Stea
 | Select + A | Sharp / smooth scaling |
 | Hold Select + Start 1.5 s | Quit Vita Link |
 
-Settings live in `~/VitaLink/vitalink.conf` (Vita IP, smooth or sharp). Last run log: `~/VitaLink/last-run.log`.
+Settings live in `~/VitaLink/vitalink.conf` (Vita IP, smooth or sharp, profile, button map, Wi-Fi saver, log).
+Last run log: `~/VitaLink/last-run.log`. See the mapping in effect: `~/VitaLink/vitalink_app.py --print-map`.
+
+## Remapping (0.2)
+**1. Steam Input (easiest, per game feel).** Vita Link reads the *gamepad Steam gives it*, so anything you
+remap in Steam (Game Mode > Vita Link > controller icon > Edit Layout) changes what the Vita gets.
+Think of it as: Deck control → (Steam) → Xbox-style button → (Vita Link) → Vita button.
+Vita Link's default table, Xbox-style button → Vita:
+A→Cross, B→Circle, X→Square, Y→Triangle, LB→L, RB→R, LT→rear touch upper-left, RT→rear touch upper-right,
+L3/R3 (stick clicks)→rear touch lower-left/right, D-pad→D-pad, Start→Start, Back/View→Select.
+
+Recommended **shooter layout** in Steam (CoD Declassified, Killzone Mercenary, Resistance, Uncharted):
+- Buttons & triggers: Right Trigger → *Right Bumper*, Left Trigger → *Left Bumper* (full-pull, or "soft pull"
+  if you like a hair trigger). Now R2 fires (Vita R) and L2 aims (Vita L).
+- Right Bumper → *Right Trigger*, Left Bumper → *Left Trigger* (so bumpers do rear touch: CoD hold breath).
+- Back grips (L4/R4/L5/R5) are free in Steam: e.g. R4 → *Right Stick Click* (rear touch lower-right),
+  L4 → *Left Stick Click*. Save it as "Vita Link – Shooter" and pick it per game.
+**2. vitalink.conf (no Steam needed).** `PROFILE=shooter` does the same swap inside Vita Link
+(triggers = Vita L/R, bumpers = rear touch). Or set single buttons, e.g. `MAP_RT=r1`, `MAP_R3="front:1700,900"`
+(tap the screen at a spot, handy for CoD's knife/grenade icons). Restart Vita Link after editing.
+Don't do both swaps at once (Steam swap + PROFILE=shooter cancel out).
+
+## Online games / Wi-Fi (0.2)
+The overlay (Select+Y) now shows **ACK med/max ms** (time for the Vita to confirm a command) and **sends/s**.
+Healthy: under ~15 ms. Vita Link sends stick moves at most 30×/s now (v0.1: 60) and drops to 20 or 12×/s
+by itself when the Vita answers slowly; a red **WIFI SLOW** badge appears when that happens.
+If online games still lag or kick you, set `WIFI_SAVER=1` (20×/s sticks, bigger deadzone).
+For troubleshooting set `VITALINK_LOG=1`: every command and its ack time goes to `~/VitaLink/vitalink.log`.
 
 ## Good to know
 - While Vita Link is open it holds the Vita's command port; PC commands (`vitalink.sh`) wait until you quit.
