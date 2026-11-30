@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.4 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.4.1 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -27,8 +27,11 @@ sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
 import vitalink_usbinput as usbin
 
-VERSION = "0.4"
+VERSION = "0.4.1"
 VITA_W, VITA_H = 960, 544
+# Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
+# ceiling, so it tops out around 50-57 fps; 864x488 (~38 MB/s) fits a full, evenly paced 60.
+CAPTURE_SIZES = ((960, 544), (896, 504), (864, 488), (480, 272))
 TOUCH_W, TOUCH_H = 1920, 1088
 
 # ----------------------------------------------------------------------------- V4L2 capture
@@ -82,6 +85,7 @@ class VitaCapture:
     def __init__(self, dev, w=VITA_W, h=VITA_H, fps=60, nbuf=4):
         self.fd = os.open(dev, os.O_RDWR | os.O_NONBLOCK)
         self.bufs = []
+        self.stamps, self.superseded = [], 0   # every dequeued frame's driver timestamp; frames replaced before display
         f = v4l2_format(); f.type = CAP
         p = f.fmt.pix; p.width, p.height, p.pixelformat, p.field = w, h, FOURCC_NV12, 1
         fcntl.ioctl(self.fd, VIDIOC_S_FMT, f)
@@ -116,8 +120,9 @@ class VitaCapture:
                     break
                 raise
             if got is not None:
-                self.requeue(got[0])
+                self.requeue(got[0]); self.superseded += 1
             got = (b.index, b.timestamp.sec + b.timestamp.usec / 1e6)
+            self.stamps.append(got[1])
         return got
 
     def requeue(self, i):
@@ -649,6 +654,7 @@ class App:
         self.exit_hold_t = None
         self.running = True
         self.fps, self.frames, self.fps_t, self.age_ms = 0.0, 0, time.monotonic(), None
+        self.iv_last, self.iv_win, self.iv_text = None, [], ""
         self.have_frame = False
         self.last_mouse_move = 0.0
         self.test_events = []
@@ -664,7 +670,8 @@ class App:
         if not dev:
             self.cap_err = "NO VITA VIDEO - PLUG VITA IN BY USB"; return
         try:
-            self.cap = VitaCapture(dev, fps=self.a.fps); self.cap_err = ""
+            self.cap = VitaCapture(dev, w=self.a.capture[0], h=self.a.capture[1], fps=self.a.fps); self.cap_err = ""
+            self.iv_last = None; self.iv_win = []
         except Exception as e:
             self.cap = None; self.cap_err = ("VIDEO ERROR: %s" % e)[:60]
 
@@ -681,6 +688,12 @@ class App:
             self.cap.requeue(idx)
             self.have_frame = True
             self.frames += 1
+            for t in self.cap.stamps:
+                if t > 0 and self.iv_last is not None:
+                    self.iv_win.append((t - self.iv_last) * 1000)
+                if t > 0: self.iv_last = t
+            del self.cap.stamps[:]
+            if len(self.iv_win) > 300: del self.iv_win[:-300]
             self.age_ms = (time.clock_gettime(time.CLOCK_MONOTONIC) - ts) * 1000 if ts > 0 else None
 
     # -- geometry
@@ -852,7 +865,8 @@ class App:
                  ("STICK FULL RATE  PROFILE %s" % self.profile.upper()) if on_usb else
                  "STICK %d HZ%s  PROFILE %s%s" % (round(1 / lk.stick_interval), ("  BACKOFF %d" % lk.backoff_level) if lk.backoff_level else "",
                                                  self.profile.upper(), "  WIFI SAVER" if self.a.wifi_saver else ""),
-                 ("VIDEO %.0f FPS  AGE %s MS" % (self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
+                 ("VIDEO %dX%d@%d  %.0f FPS  AGE %s MS" % (self.a.capture[0], self.a.capture[1], self.a.fps, self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
+                 self.iv_text or "GAP --",
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F11 ESC)"]
@@ -919,7 +933,7 @@ class App:
         info = sdl2.SDL_RendererInfo(); sdl2.SDL_GetRendererInfo(self.ren, ctypes.byref(info))
         self.renderer_name = info.name.decode()
         sdl2.SDL_SetYUVConversionMode(0)  # SDL_YUV_CONVERSION_JPEG = 0  # Vita sends full-range BT.601
-        self.tex = sdl2.SDL_CreateTexture(self.ren, sdl2.SDL_PIXELFORMAT_NV12, sdl2.SDL_TEXTUREACCESS_STREAMING, VITA_W, VITA_H)
+        self.tex = sdl2.SDL_CreateTexture(self.ren, sdl2.SDL_PIXELFORMAT_NV12, sdl2.SDL_TEXTUREACCESS_STREAMING, a.capture[0], a.capture[1])
         sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
         self.open_first_pad()
         self.link.start()
@@ -957,6 +971,11 @@ class App:
             sdl2.SDL_RenderPresent(self.ren)
             if now - self.fps_t >= 1.0:
                 self.fps, self.frames, self.fps_t = self.frames / (now - self.fps_t), 0, now
+                if len(self.iv_win) >= 10:
+                    w = sorted(self.iv_win)
+                    late = sum(1 for v in w if v > 1.5 * (1000.0 / max(1, a.fps)))
+                    self.iv_text = "GAP AVG %.1f MAX %.0f MS  LATE %d/%d  SKIP %d" % (sum(w) / len(w), w[-1], late, len(w), self.cap.superseded if self.cap else 0)
+                    if self.logger: self.logger("video %.1f fps %s" % (self.fps, self.iv_text.lower()))
             if a.no_vsync: time.sleep(0.002)
             if a.quit_after and now - t_start > a.quit_after:
                 if a.dump: self.dump(a.dump)
@@ -987,7 +1006,8 @@ def main():
     ap.add_argument("--host", default=os.environ.get("VITA_IP", "192.168.1.100"))
     ap.add_argument("--port", type=int, default=1338)
     ap.add_argument("--device", help="force /dev/videoN (default: find 'PSVita' or 'vitastream')")
-    ap.add_argument("--fps", type=int, default=60)
+    ap.add_argument("--fps", type=int, default=None, choices=(30, 60), help="video rate asked of the Vita (default 60; 30 = steady 30 fps games)")
+    ap.add_argument("--capture", default=None, help="video size asked of the Vita: 960x544 (default), 896x504, 864x488, 480x272")
     ap.add_argument("--fullscreen", action="store_true")
     ap.add_argument("--smooth", action="store_true", help="smooth (linear) scaling; default nearest")
     ap.add_argument("--deadzone", type=float, default=None, help="stick deadzone 0-1 (default 0.15, Wi-Fi saver 0.20)")
@@ -1014,6 +1034,15 @@ def main():
     a = ap.parse_args()
     a.size = tuple(int(v) for v in a.size.lower().split("x"))
     a.conf = read_conf(a.conf)
+    if a.fps is None:
+        a.fps = 30 if a.conf.get("VIDEO_FPS", "").strip() == "30" else 60
+    cap = (a.capture or a.conf.get("VIDEO_SIZE", "") or "960x544").strip().lower()
+    try:
+        a.capture = tuple(int(v) for v in cap.split("x"))
+        assert a.capture in CAPTURE_SIZES
+    except Exception:
+        print("video size %s is not one of %s, using 960x544" % (cap, ", ".join("%dx%d" % c for c in CAPTURE_SIZES)), flush=True)
+        a.capture = (960, 544)
     yes = lambda k: a.conf.get(k, "").lower() in ("1", "yes", "true", "on")
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")

@@ -3,7 +3,7 @@
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DEST="$HOME/VitaLink"
-echo "== Vita Link installer (v0.4)"
+echo "== Vita Link installer (v0.4.1)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then
@@ -25,7 +25,7 @@ if ! grep -q '^CONTROLS=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4 controls/,/^CONTROLS=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4 controls setting to vitalink.conf"
 fi
-chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py"
+chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py"
 mkdir -p "$HOME/.local/share/applications"
 sed "s|@DEST@|$DEST|g" "$DEST/vitalink.desktop.in" > "$HOME/.local/share/applications/vitalink.desktop"
 chmod +x "$HOME/.local/share/applications/vitalink.desktop"
@@ -40,7 +40,7 @@ if exec 3<>"/dev/tcp/$VITA_IP/1338" 2>/dev/null; then echo version >&3; read -t 
 else echo "Vita commands: cannot reach $VITA_IP:1338 (is the Vita on and on Wi-Fi?)"; fi
 echo
 python3 -c "import sys; sys.path.insert(0, '$DEST'); import vitalink_usbinput as u, usb; print('pyusb', usb.__version__, 'OK; libusb:', u.find_libusb() or 'NOT FOUND (USB controls off, Wi-Fi still works)')"
-python3 "$DEST/vitalink_usbinput.py" probe-quiet 2>/dev/null || true
+python3 "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" probe-quiet 2>/dev/null || true
 python3 "$DEST/vitalink_app.py" --print-map || true
 echo
 echo "Next (first install only): open Steam > Games > Add a Non-Steam Game to My Library > tick 'Vita Link' > Add Selected Programs."
