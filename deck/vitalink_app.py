@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.4.1 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.4.2 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -27,11 +27,20 @@ sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
 import vitalink_usbinput as usbin
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
 # ceiling, so it tops out around 50-57 fps; 864x488 (~38 MB/s) fits a full, evenly paced 60.
 CAPTURE_SIZES = ((960, 544), (896, 504), (864, 488), (480, 272))
+# Select+B cycles these (name, size, fps). SMOOTH fits the USB link for a real, even 60;
+# 30 FPS is full size and perfectly even for 30 fps games.
+VIDEO_MODES = (("FULL", (960, 544), 60), ("SMOOTH", (864, 488), 60), ("30 FPS", (960, 544), 30))
+VIDEO_MODE_FILE = ".video-mode"   # remembers the last Select+B pick (VIDEO_REMEMBER=0 turns it off)
+
+def video_mode_name(size, fps):
+    for name, sz, f in VIDEO_MODES:
+        if sz == tuple(size) and f == fps: return name
+    return "CUSTOM"
 TOUCH_W, TOUCH_H = 1920, 1088
 
 # ----------------------------------------------------------------------------- V4L2 capture
@@ -655,6 +664,7 @@ class App:
         self.running = True
         self.fps, self.frames, self.fps_t, self.age_ms = 0.0, 0, time.monotonic(), None
         self.iv_last, self.iv_win, self.iv_text = None, [], ""
+        self.toast, self.toast_until, self.tex, self.tex_size = "", 0.0, None, None
         self.have_frame = False
         self.last_mouse_move = 0.0
         self.test_events = []
@@ -672,6 +682,7 @@ class App:
         try:
             self.cap = VitaCapture(dev, w=self.a.capture[0], h=self.a.capture[1], fps=self.a.fps); self.cap_err = ""
             self.iv_last = None; self.iv_win = []
+            if self.tex_size != tuple(self.a.capture): self.ensure_texture()
         except Exception as e:
             self.cap = None; self.cap_err = ("VIDEO ERROR: %s" % e)[:60]
 
@@ -727,6 +738,36 @@ class App:
     def toggle_overlay(self):
         self.overlay = not self.overlay; self.overlay_until = 0
 
+    def cycle_video_mode(self, now):
+        """Select+B: FULL -> SMOOTH -> 30 FPS -> FULL. Reopens the USB video stream (about half a second)."""
+        cur = video_mode_name(self.a.capture, self.a.fps)
+        names = [m[0] for m in VIDEO_MODES]
+        name, size, fps = VIDEO_MODES[(names.index(cur) + 1) % len(VIDEO_MODES) if cur in names else 0]
+        self.a.capture, self.a.fps = size, fps
+        if self.cap:
+            try: self.cap.close()
+            except Exception: pass
+            self.cap = None
+        self.next_cap_try = 0.0          # reopen right away; the last picture stays up meanwhile
+        self.iv_last, self.iv_win, self.iv_text = None, [], ""
+        self.toast, self.toast_until = "VIDEO %s  %dX%d %d FPS" % (name, size[0], size[1], fps), now + 2.5
+        if self.logger: self.logger("video mode %s %dx%d %d fps" % (name, size[0], size[1], fps))
+        if self.a.video_remember:
+            try:
+                with open(os.path.join(HERE, VIDEO_MODE_FILE), "w") as f: f.write("%dx%d %d\n" % (size[0], size[1], fps))
+            except OSError:
+                pass
+
+    def ensure_texture(self):
+        w, h = self.a.capture
+        if self.tex_size == (w, h): return
+        new = sdl2.SDL_CreateTexture(self.ren, sdl2.SDL_PIXELFORMAT_NV12, sdl2.SDL_TEXTUREACCESS_STREAMING, w, h)
+        if not new: return
+        if self.tex: sdl2.SDL_DestroyTexture(self.tex)
+        self.tex, self.tex_size = new, (w, h)
+        sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
+        self.have_frame = False
+
     def toggle_smooth(self):
         self.smooth = not self.smooth
         sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
@@ -741,6 +782,7 @@ class App:
             elif k in (sdl2.SDLK_F11, sdl2.SDLK_f): self.set_fullscreen(not self.fullscreen)
             elif k == sdl2.SDLK_F1: self.toggle_overlay()
             elif k == sdl2.SDLK_F2: self.toggle_smooth()
+            elif k == sdl2.SDLK_F3: self.cycle_video_mode(time.monotonic())
             else:
                 self.keys.add(k)
                 if k in KEYMAP: self.tap(KEYMAP[k], now)
@@ -801,12 +843,13 @@ class App:
             ga = lambda ax: sdl2.SDL_GameControllerGetAxis(self.pad, ax)
             sel = gb(sdl2.SDL_CONTROLLER_BUTTON_BACK)
             edge = lambda b: gb(b) and not self.prev_pad.get(b)
-            combo_btns = (sdl2.SDL_CONTROLLER_BUTTON_X, sdl2.SDL_CONTROLLER_BUTTON_Y, sdl2.SDL_CONTROLLER_BUTTON_A, sdl2.SDL_CONTROLLER_BUTTON_START)
+            combo_btns = (sdl2.SDL_CONTROLLER_BUTTON_X, sdl2.SDL_CONTROLLER_BUTTON_Y, sdl2.SDL_CONTROLLER_BUTTON_A, sdl2.SDL_CONTROLLER_BUTTON_B, sdl2.SDL_CONTROLLER_BUTTON_START)
             if sel:
                 if self.sel_down_t is None: self.sel_down_t, self.sel_combo = now, False
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_Y): self.toggle_overlay(); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_X): self.tap("ps", now); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_A): self.toggle_smooth(); self.sel_combo = True
+                if edge(sdl2.SDL_CONTROLLER_BUTTON_B): self.cycle_video_mode(now); self.sel_combo = True
                 if gb(sdl2.SDL_CONTROLLER_BUTTON_START):
                     self.sel_combo = True
                     self.exit_hold_t = self.exit_hold_t or now
@@ -816,7 +859,7 @@ class App:
             else:
                 if self.sel_down_t is not None and not self.sel_combo: self.tap("select", now)
                 self.sel_down_t, self.exit_hold_t = None, None
-            combo_names = ("X", "Y", "A", "START")
+            combo_names = ("X", "Y", "A", "B", "START")
             for name, targets in self.mapping.items():
                 src = PAD_NAMES[name]
                 if isinstance(src, str):
@@ -865,10 +908,11 @@ class App:
                  ("STICK FULL RATE  PROFILE %s" % self.profile.upper()) if on_usb else
                  "STICK %d HZ%s  PROFILE %s%s" % (round(1 / lk.stick_interval), ("  BACKOFF %d" % lk.backoff_level) if lk.backoff_level else "",
                                                  self.profile.upper(), "  WIFI SAVER" if self.a.wifi_saver else ""),
-                 ("VIDEO %dX%d@%d  %.0f FPS  AGE %s MS" % (self.a.capture[0], self.a.capture[1], self.a.fps, self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
+                 ("VIDEO %s %dX%d %d  %.0f FPS  AGE %s MS" % (video_mode_name(self.a.capture, self.a.fps), self.a.capture[0], self.a.capture[1], self.a.fps, self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
                  self.iv_text or "GAP --",
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
+                 "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F11 ESC)"]
         au = getattr(self, "audio", None)
         if au: lines.append({"on": "AUDIO ON  %d MS" % au.latency, "waiting": "AUDIO WAITING FOR VITA USB AUDIO",
@@ -918,6 +962,12 @@ class App:
             self.draw_overlay(now)
         else:
             self.draw_badge()
+        if now < self.toast_until:
+            sdl2.SDL_SetRenderDrawBlendMode(self.ren, sdl2.SDL_BLENDMODE_BLEND)
+            sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 190)
+            tw = len(self.toast) * 12 + 24
+            sdl2.SDL_RenderFillRect(self.ren, sdl2.SDL_Rect(w // 2 - tw // 2, h - 70, tw, 44))
+            draw_text(self.ren, w // 2 - tw // 2 + 12, h - 58, self.toast, 3, (120, 255, 160))
 
     def run(self):
         a = self.a
@@ -933,8 +983,8 @@ class App:
         info = sdl2.SDL_RendererInfo(); sdl2.SDL_GetRendererInfo(self.ren, ctypes.byref(info))
         self.renderer_name = info.name.decode()
         sdl2.SDL_SetYUVConversionMode(0)  # SDL_YUV_CONVERSION_JPEG = 0  # Vita sends full-range BT.601
-        self.tex = sdl2.SDL_CreateTexture(self.ren, sdl2.SDL_PIXELFORMAT_NV12, sdl2.SDL_TEXTUREACCESS_STREAMING, a.capture[0], a.capture[1])
-        sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
+        self.tex, self.tex_size = None, None
+        self.ensure_texture()
         self.open_first_pad()
         self.link.start()
         self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
@@ -1034,9 +1084,17 @@ def main():
     a = ap.parse_args()
     a.size = tuple(int(v) for v in a.size.lower().split("x"))
     a.conf = read_conf(a.conf)
+    a.video_remember = a.conf.get("VIDEO_REMEMBER", "1").strip().lower() not in ("0", "off", "no", "false")
+    saved_size = saved_fps = None
+    if a.video_remember and a.fps is None and a.capture is None:
+        try:   # last Select+B pick
+            sz, fp = open(os.path.join(HERE, VIDEO_MODE_FILE)).read().split()
+            saved_size, saved_fps = sz, int(fp)
+        except (OSError, ValueError):
+            pass
     if a.fps is None:
-        a.fps = 30 if a.conf.get("VIDEO_FPS", "").strip() == "30" else 60
-    cap = (a.capture or a.conf.get("VIDEO_SIZE", "") or "960x544").strip().lower()
+        a.fps = saved_fps if saved_fps in (30, 60) else (30 if a.conf.get("VIDEO_FPS", "").strip() == "30" else 60)
+    cap = (a.capture or saved_size or a.conf.get("VIDEO_SIZE", "") or "960x544").strip().lower()
     try:
         a.capture = tuple(int(v) for v in cap.split("x"))
         assert a.capture in CAPTURE_SIZES
@@ -1063,7 +1121,7 @@ def main():
         for name in PAD_NAMES:
             if name in mapping:
                 print("  %-10s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s %d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in mapping[name]) or "none"))
-        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, hold Select+Start exit")
+        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, hold Select+Start exit")
         for p in problems: print("problem:", p)
         print("sticks: %d Hz, step %d, deadzone %.2f%s" % (a.stick_hz, a.stick_step, a.deadzone, "  (Wi-Fi saver)" if a.wifi_saver else ""))
         return 1 if problems else 0

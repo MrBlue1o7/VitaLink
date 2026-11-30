@@ -3,7 +3,7 @@
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DEST="$HOME/VitaLink"
-echo "== Vita Link installer (v0.4.1)"
+echo "== Vita Link installer (v0.4.2)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then

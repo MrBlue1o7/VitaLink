@@ -37,6 +37,9 @@ CONTROLS=auto
 # tops out near 50-57 fps with uneven gaps (judder). Pick per game:
 #   30 fps games:  VIDEO_FPS=30 (full size, perfectly even, half the USB load)
 #   60 fps games:  VIDEO_SIZE=864x488 (~38 MB/s, fits a real 60; slightly softer picture)
-# Overlay (Select+Y) shows size@fps, frames/s and frame-gap stats (GAP AVG/MAX, LATE, SKIP).
+# Overlay (Select+Y) shows the video mode, frames/s and frame-gap stats (GAP AVG/MAX, LATE, SKIP).
 #VIDEO_FPS=60
 #VIDEO_SIZE=960x544
+# v0.4.2: in the app, Select+B cycles FULL (960x544 60) -> SMOOTH (864x488 60) -> 30 FPS (960x544 30).
+# The last pick is remembered in .video-mode (it wins over VIDEO_FPS/VIDEO_SIZE); VIDEO_REMEMBER=0 turns that off.
+#VIDEO_REMEMBER=1
