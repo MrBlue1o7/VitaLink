@@ -43,6 +43,13 @@ BUTTONS = {  # vitacompanion / SceCtrl kernel bits
     "square": 0x8000, "ps": 0x10000,
 }
 _FMT = "<2sBBHHI4BBBBB8H8HI8s"
+# Packet byte 19 (plugin bcdDevice >= 0x0101): Vita panel backlight request while streaming.
+DISPLAY_DEFAULT, DISPLAY_ON, DISPLAY_OFF = 0, 1, 2
+DISPLAY_MIN_BCD = 0x0101
+# One lock around EVERY libusb call from any thread (probe, open, write, release, dispose).
+# v0.4.3 and older could dispose a handle on one thread while another was inside libusb,
+# which crashed the whole app (general protection fault in libusb) on replug/exit.
+USB_LOCK = threading.RLock()
 assert struct.calcsize(_FMT) == 64
 
 
@@ -151,7 +158,7 @@ def _touch(points):
     return mask, xy
 
 
-def build_packet(state, seq, flags=0, now_ms=None):
+def build_packet(state, seq, flags=0, now_ms=None, display=DISPLAY_DEFAULT):
     if now_ms is None:
         now_ms = int(time.monotonic() * 1000)
     active = (1 if state.left else 0) | (2 if state.right else 0)
@@ -160,7 +167,7 @@ def build_packet(state, seq, flags=0, now_ms=None):
     fm, fxy = _touch(state.front)
     rm, rxy = _touch(state.rear)
     return struct.pack(_FMT, b"VL", VERSION, flags & 0xFF, seq & 0xFFFF, 64,
-                       state.buttons & 0x1FFFF, lx, ly, rx, ry, active, fm, rm, 0,
+                       state.buttons & 0x1FFFF, lx, ly, rx, ry, active, fm, rm, display & 0xFF,
                        *fxy, *rxy, now_ms & 0xFFFFFFFF, bytes(8))
 
 
@@ -180,9 +187,15 @@ class UsbInputSender:
         self.writes = collections.deque(maxlen=4000)  # (monotonic, ms)
         self.status, self.last_err = "idle", ""
         self.reconnect = True  # CLI: keep retrying; the app sets False and decides itself
+        self.display = DISPLAY_DEFAULT
+        self.supports_display = False
 
     # --- device -----------------------------------------------------------
     def open(self):
+        with USB_LOCK:
+            self._open_locked()
+
+    def _open_locked(self):
         try:
             import usb.core
             import usb.util
@@ -216,26 +229,38 @@ class UsbInputSender:
                 raise UsbUnavailable("busy", "Vita Link interface busy (another Vita Link running?)")
             raise UsbUnavailable("error", "USB error: %s" % e)
         self.dev, self.intf, self.ep = dev, intf, ep
+        try: self.supports_display = int(dev.bcdDevice) >= DISPLAY_MIN_BCD
+        except Exception: self.supports_display = False
         self.log("vitalink-usbinput: interface %d, endpoint 0x%02x (%s, %d B)" % (
             intf.bInterfaceNumber, ep.bEndpointAddress,
             {2: "bulk", 3: "interrupt"}.get(usb.util.endpoint_type(ep.bmAttributes), "?"), ep.wMaxPacketSize))
 
     def close_device(self):
-        if self.dev is not None:
-            import usb.util
-            try:
-                usb.util.release_interface(self.dev, self.intf.bInterfaceNumber)
-            except Exception:
-                pass
-            usb.util.dispose_resources(self.dev)
-        self.dev = self.ep = self.intf = None
+        """Idempotent, safe from any thread."""
+        with USB_LOCK:
+            dev, intf = self.dev, self.intf
+            self.dev = self.ep = self.intf = None
+            if dev is not None:
+                import usb.util
+                try:
+                    usb.util.release_interface(dev, intf.bInterfaceNumber)
+                except Exception:
+                    pass
+                try:
+                    usb.util.dispose_resources(dev)
+                except Exception:
+                    pass
 
     def _write(self, flags=0):
         with self.lock:
-            pkt = build_packet(self.state, self.seq, flags)
+            pkt = build_packet(self.state, self.seq, flags, display=self.display if self.supports_display else 0)
             self.seq = (self.seq + 1) & 0xFFFF
         t0 = time.monotonic()
-        n = self.ep.write(pkt, timeout=self.timeout_ms)
+        with USB_LOCK:
+            ep = self.ep
+            if ep is None:
+                raise IOError("device closed")
+            n = ep.write(pkt, timeout=self.timeout_ms)
         dt = (time.monotonic() - t0) * 1000
         self.stats["sent"] += 1
         self.stats["max_write_ms"] = max(self.stats["max_write_ms"], dt)
@@ -249,6 +274,12 @@ class UsbInputSender:
             changed = state.key() != self.state.key()
             self.state = state.copy()
         if changed:
+            self.wake.set()
+
+    def set_display(self, value):
+        """DISPLAY_DEFAULT / DISPLAY_ON / DISPLAY_OFF; sent with the next packet (now)."""
+        if value != self.display:
+            self.display = value
             self.wake.set()
 
     def write_stats(self, window=5.0):
@@ -297,11 +328,15 @@ class UsbInputSender:
         self.stop_evt.set()
         self.wake.set()
         if self.thread:
-            self.thread.join(1.0)
+            self.thread.join(2.0)
+            if self.thread.is_alive():   # never touch the handle under a live thread
+                self.log("vitalink-usbinput: thread did not stop; leaving the device to it")
+                return
         try:
             if self.dev is not None:
                 with self.lock:
                     self.state = State()
+                self.display = DISPLAY_DEFAULT   # panel back to vitastream.cfg (on) right away
                 self._write(FLAG_NEUTRAL)
         except Exception:
             pass  # the Vita's 250 ms watchdog releases anyway

@@ -45,8 +45,9 @@ CONTROLS=auto
 #VIDEO_REMEMBER=1
 
 # ---- v0.4.3 Vita screen
-# The Vita's own screen while Vita Link is open (USB video keeps streaming with it off):
-#   auto = off once the video shows, back on when Vita Link closes or the Vita is unplugged (default)
-#   on   = leave it alone          off = turn it off and leave it off after exit
-# Select + D-pad Down (F4 on a keyboard) toggles it any time. Any button on the Vita itself also lights it.
+# The Vita's own screen while Vita Link streams (v0.4.4: backlight only, done by the Vita Link plugin over
+# USB, no lock screen; needs USB controls and the 0x0101 plugin):
+#   auto = backlight off once the video shows (default). The Vita relights it by itself when Vita Link
+#          closes or crashes, or the cable is pulled.   off = same as auto.   on = leave it alone.
+# Select + D-pad Down (F4 on a keyboard) toggles it any time.
 VITA_SCREEN=auto

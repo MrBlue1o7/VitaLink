@@ -1,4 +1,4 @@
-# Vita Link 0.4.3 — Steam Deck install
+# Vita Link 0.4.4 — Steam Deck install
 
 Vita Link shows your PS Vita's screen full-screen on the Steam Deck (USB cable) and lets the Deck's
 controls drive the Vita over Wi-Fi (vitacompanion). Nothing is installed system-wide: no root,
@@ -105,10 +105,11 @@ Vita's USB device, it uses Wi-Fi exactly like v0.3 (HUD: `NET OK`). Never both a
 `CONTROLS=auto|usb|wifi` in vitalink.conf. One-time permission (needs your password):
 see `70-vitalink-vitastream.rules`.
 
-## v0.4.3: Vita screen off while streaming
-`VITA_SCREEN=auto` (the default) turns the Vita's own screen off once the video shows on the Deck, and back on
-when Vita Link closes or the Vita is unplugged. `on` leaves it alone; `off` leaves it off after exit too.
-Select + D-pad Down (F4 on a keyboard) toggles it any time. USB video keeps streaming with the screen off.
-This uses vitacompanion over Wi-Fi (`screen off/on`) and holds `nosleep on` while the screen is off so the Vita
-can't auto-suspend (nosleep goes back to what it was). If Vita Link crashes, run-vitalink.sh turns the screen
-back on; a button press on the Vita always lights it as well.
+## v0.4.4: Vita screen off while streaming
+`VITA_SCREEN=auto` (default) turns the Vita's backlight off once the video shows on the Deck. Select + D-pad Down
+(F4 on a keyboard) toggles it. It is done inside the Vita Link plugin over the USB cable (SceOled/SceLcd backlight,
+the same as vitastream.cfg screen=off), so there is no lock screen and the Vita never sleeps because of it.
+The Vita turns its screen back on by itself when Vita Link quits or crashes, or the cable is pulled.
+Needs USB controls (CONTROLS=auto/usb) and the Vita Link plugin build with bcdDevice 0x0101 or newer;
+otherwise the overlay says what is missing and nothing is sent. (v0.4.3 used vitacompanion `screen off`,
+which raised the lock screen; that is gone.)

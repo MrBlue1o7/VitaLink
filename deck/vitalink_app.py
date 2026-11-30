@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.4.3 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.4.4 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
 import vitalink_usbinput as usbin
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
 # ceiling, so it tops out around 50-57 fps; 864x488 (~38 MB/s) fits a full, evenly paced 60.
@@ -35,7 +35,7 @@ CAPTURE_SIZES = ((960, 544), (896, 504), (864, 488), (480, 272))
 # Select+B cycles these (name, size, fps). SMOOTH fits the USB link for a real, even 60;
 # 30 FPS is full size and perfectly even for 30 fps games.
 VIDEO_MODES = (("FULL", (960, 544), 60), ("SMOOTH", (864, 488), 60), ("30 FPS", (960, 544), 30))
-SCREEN_MARK_FILE = ".vita-screen-off"   # present while Vita Link has the Vita screen off (crash cleanup in run-vitalink.sh)
+OLD_SCREEN_MARK_FILE = ".vita-screen-off"   # v0.4.3 leftover (vitacompanion screen off is gone); removed at start
 VIDEO_MODE_FILE = ".video-mode"   # remembers the last Select+B pick (VIDEO_REMEMBER=0 turns it off)
 
 def video_mode_name(size, fps):
@@ -453,6 +453,7 @@ class Controls:
             if self.wifi.idle.is_set():
                 snd, self.pending_usb = self.pending_usb, None
                 snd.state = usbin.state_from_desired(desired)
+                snd.display = self.display
                 try:
                     snd.start()
                 except Exception as e:
@@ -473,6 +474,12 @@ class Controls:
                 self.active = "wifi"
                 if self.wifi.paused: self.wifi.resume()
             self.wifi.update(desired)
+
+    display = 0   # usbin.DISPLAY_*; applied to whichever USB sender is live
+
+    def set_display(self, value):
+        self.display = value
+        if self.usb is not None: self.usb.set_display(value)
 
     def stop(self):
         if self.pending_usb is not None:
@@ -675,109 +682,47 @@ def vita_command(host, port, line, timeout=1.5):
 
 
 class VitaScreen:
-    """Vita screen on/off over vitacompanion ('screen off' = scePowerRequestDisplayOff). USB video keeps
-    streaming with the panel off (tested on a PS Vita, v0.4.3). While off we also hold vitacompanion's
-    'nosleep on' so the Vita can't auto-suspend, and put back whatever nosleep was before.
-    Commands run on a worker thread so the render loop never waits on Wi-Fi."""
-    REASSERT_S = 2.0   # touch injection pokes the Vita's power timer, which can light the panel again
+    """v0.4.4: the Vita's panel backlight, switched by the vitastream-vitalink plugin itself (USB packet
+    byte 19, plugin bcdDevice >= 0x0101). Same SceOled/SceLcd path as vitastream.cfg screen=off: no
+    power-manager display-off, so no lock screen and no sleep. The plugin turns the panel back on by
+    itself when streaming stops, the cable is pulled, or our packets stop for 1 s (app quit/crash).
+    (v0.4.3 used vitacompanion 'screen off', which brought up the lock screen: never again.)"""
 
-    def __init__(self, host, port, mode, mark_path, dry_run=False, logger=None, sender=None):
-        self.host, self.port, self.mode, self.mark_path = host, port, mode, mark_path
-        self.sender = sender or (lambda line: vita_command(host, port, line))
-        self.dry_run, self.logger = dry_run, logger
-        self.want_off = False      # what the user / auto wants
-        self.is_off = False        # what we last told the Vita
-        self.prev_nosleep = None   # nosleep state before we touched it (None = we didn't)
-        self.last_sent = 0.0
-        self.error = ""
-        self.q, self.cv, self.lock = [], threading.Condition(), threading.Lock()
-        self.alive = True
-        self.th = threading.Thread(target=self._worker, daemon=True); self.th.start()
-
-    def _log(self, m):
-        if self.logger: self.logger("screen " + m)
-
-    def _send(self, line):
-        if self.dry_run:
-            self._log("dry-run " + line); return "dry-run"
-        r = self.sender(line)
-        self._log("%s -> %s" % (line, r)); return r
-
-    def _write_mark(self):
-        try:
-            with open(self.mark_path, "w") as f:
-                f.write("nosleep_prev=%s\n" % ("on" if self.prev_nosleep else "off" if self.prev_nosleep is False else "unknown"))
-        except OSError: pass
-
-    def _apply(self, off):
-        with self.lock:
-            try:
-                if off:
-                    if self.prev_nosleep is None:
-                        r = self._send("nosleep status")
-                        self.prev_nosleep = "enabled" in r.lower()
-                        if not self.prev_nosleep: self._send("nosleep on")
-                    self._write_mark()      # before 'screen off': a crash right after still gets cleaned up
-                    self._send("screen off")
-                else:
-                    self._send("screen on")
-                    self._restore_nosleep()
-                self.is_off, self.error = off, ""
-            except OSError as e:
-                self.error = "NO WI-FI TO VITA"
-                self._log("failed: %s" % e)
-
-    def _restore_nosleep(self):
-        if self.prev_nosleep is False: self._send("nosleep off")
-        self.prev_nosleep = None
-        try: os.remove(self.mark_path)
-        except OSError: pass
-
-    def _worker(self):
-        while True:
-            with self.cv:
-                while not self.q and self.alive:
-                    self.cv.wait(0.5)
-                if not self.q and not self.alive: return
-                job = self.q.pop(0)
-            if job == "off": self._apply(True)
-            elif job == "on": self._apply(False)
-            elif job == "reassert":
-                with self.lock:
-                    if self.is_off and self.want_off and self.alive:
-                        try: self._send("screen off"); self.error = ""
-                        except OSError: self.error = "NO WI-FI TO VITA"
-
-    def _push(self, job):
-        with self.cv:
-            if job in self.q and job == "reassert": return
-            self.q.append(job); self.cv.notify()
+    def __init__(self, controls, mode, logger=None):
+        self.controls, self.mode, self.logger = controls, mode, logger
+        self.want_off = False
+        self.touched = False         # nothing sent until auto (first frame) or the hotkey decides
+        self.last_state = None
 
     def set_off(self, off):
-        self.want_off = off; self.last_sent = time.monotonic()
-        self._push("off" if off else "on")
+        self.want_off = off; self.touched = True
 
     def toggle(self):
         self.set_off(not self.want_off); return self.want_off
 
+    def supported(self):
+        u = self.controls.usb
+        return self.controls.active == "usb" and u is not None and u.supports_display
+
     def tick(self, now):
-        if self.want_off and self.is_off and now - self.last_sent >= self.REASSERT_S:
-            self.last_sent = now; self._push("reassert")
+        value = (usbin.DISPLAY_OFF if self.want_off else usbin.DISPLAY_ON) if self.touched else usbin.DISPLAY_DEFAULT
+        self.controls.set_display(value)
+        state = (value, self.supported())
+        if state != self.last_state and self.logger:
+            self.logger("vita screen request %s (%s)" % ({0: "default", 1: "on", 2: "off"}[value],
+                        "plugin applies it" if state[1] else "needs USB controls + plugin 0x0101"))
+        self.last_state = state
 
     def close(self):
-        """Exit cleanup: screen back on (VITA_SCREEN=off leaves it off) and nosleep put back. Safe to call twice."""
-        with self.cv: self.alive = False; self.q = []; self.cv.notify()
         self.want_off = False
-        if self.mode != "off":
-            if self.is_off or self.prev_nosleep is not None or os.path.exists(self.mark_path):
-                self._apply(False)
-        else:
-            with self.lock:
-                try: self._restore_nosleep()
-                except OSError: pass
+        try: self.controls.set_display(usbin.DISPLAY_DEFAULT)
+        except Exception: pass
 
     def hud(self):
-        if self.error: return "VITA SCREEN ERROR - %s" % self.error
+        if not self.supported():
+            u = self.controls.usb
+            why = "UPDATE VITA PLUGIN" if (self.controls.active == "usb" and u is not None) else "NEEDS USB CONTROLS"
+            return "VITA SCREEN %s - %s" % ("OFF REQUESTED" if self.want_off else "ON", why)
         return "VITA SCREEN %s  (VITA_SCREEN=%s)  SELECT+DOWN" % ("OFF" if self.want_off else "ON", self.mode.upper())
 
 
@@ -790,8 +735,9 @@ class App:
         self.link = VitaLink(a.host, a.port, dry_run=a.dry_run, stick_hz=a.stick_hz, stick_step=a.stick_step,
                              logger=self.logger)
         self.controls = Controls(a.controls, self.link, logger=self.logger)
-        self.screen = VitaScreen(a.host, a.port, a.vita_screen, os.path.join(HERE, SCREEN_MARK_FILE),
-                                 dry_run=a.dry_run, logger=self.logger, sender=self.link.command)
+        self.screen = VitaScreen(self.controls, a.vita_screen, logger=self.logger)
+        try: os.remove(os.path.join(HERE, OLD_SCREEN_MARK_FILE))
+        except OSError: pass
         self.screen_auto_done = a.vita_screen == "on"   # auto/off: panel off once the first video frame shows
         self.map_problems = problems
         for p in problems: print("vitalink.conf:", p, flush=True)
@@ -843,7 +789,7 @@ class App:
             got = self.cap.latest()
         except OSError as e:  # unplugged
             self.cap.close(); self.cap = None; self.have_frame = False; self.cap_err = "VIDEO LOST (%s)" % e.strerror
-            if self.a.vita_screen == "auto":   # Vita unplugged: light its screen again; off again when video is back
+            if self.a.vita_screen != "on":   # Vita unplugged (the plugin already relit it): off again when video is back
                 if self.screen.want_off: self.screen.set_off(False)
                 self.screen_auto_done = False
             return
@@ -854,7 +800,7 @@ class App:
             self.have_frame = True
             if not self.screen_auto_done:
                 self.screen_auto_done = True; self.screen.set_off(True)
-                self.toast, self.toast_until = "VITA SCREEN OFF  (SELECT+DOWN = ON)", time.monotonic() + 3
+                if self.screen.supported(): self.toast, self.toast_until = "VITA SCREEN OFF  (SELECT+DOWN = ON)", time.monotonic() + 3
             self.frames += 1
             for t in self.cap.stamps:
                 if t > 0 and self.iv_last is not None:
@@ -897,7 +843,9 @@ class App:
 
     def toggle_vita_screen(self, now):
         off = self.screen.toggle()
-        self.toast, self.toast_until = ("VITA SCREEN OFF" if off else "VITA SCREEN ON"), now + 2.0
+        self.toast = "VITA SCREEN OFF" if off else "VITA SCREEN ON"
+        if not self.screen.supported(): self.toast += " (NEEDS USB CONTROLS + NEW PLUGIN)"
+        self.toast_until = now + 2.5
 
     def cycle_video_mode(self, now):
         """Select+B: FULL -> SMOOTH -> 30 FPS -> FULL. Reopens the USB video stream (about half a second)."""
@@ -1154,10 +1102,9 @@ class App:
         self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
                                 log=(self.logger or (lambda m: print(m, flush=True)))).start()
         atexit.register(self.audio.stop)
-        atexit.register(self.screen.close)
         def on_signal(signum, frame):
             if not self.running:          # second signal: give up waiting, but still clean up audio
-                self.audio.stop(); self.screen.close(); os._exit(1)
+                self.audio.stop(); os._exit(1)   # the plugin relights the Vita panel when packets stop
             self.running = False
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, on_signal)
@@ -1241,7 +1188,7 @@ def main():
     ap.add_argument("--controls", choices=("auto", "usb", "wifi"), default=None,
                     help="controls transport: auto (USB if the Vita Link plugin is found, else Wi-Fi), usb, wifi")
     ap.add_argument("--vita-screen", choices=("auto", "on", "off"), default=None,
-                    help="Vita's own screen while streaming: auto (off while open, back on at exit; default), on, off (stays off after exit)")
+                    help="Vita's own screen while streaming: auto/off = backlight off while streaming (default auto), on = leave it alone")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--no-vsync", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
@@ -1304,4 +1251,9 @@ def main():
     return app.run()
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    # Everything is already closed by App.run(). Skip interpreter teardown: pyusb/libusb finalizers
+    # racing daemon threads crashed v0.4.2/v0.4.3 at exit (GPF in libusb).
+    try: sys.stdout.flush(); sys.stderr.flush()
+    except Exception: pass
+    os._exit(rc or 0)
