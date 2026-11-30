@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vita Link
+Comment=PS Vita screen and controls on this device
+Exec=@DEST@/run-vitalink.sh
+Path=@DEST@
+Icon=input-gaming
+Terminal=false
+Categories=Game;
