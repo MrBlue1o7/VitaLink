@@ -94,3 +94,11 @@ connects the Vita's USB audio to your current speakers/headphones (about 30 ms d
 disconnects again, even if the app crashed. Plug the Vita in before or after starting; it picks it up
 within 2 s. Settings in `vitalink.conf`: `AUDIO=on|off`, `AUDIO_LATENCY_MS=30`.
 The Vita audio input is also kept from becoming the Deck's default microphone (see `~/.config/wireplumber`).
+
+## v0.4: controls over the USB cable
+
+With the vitastream-vitalink plugin on the Vita, Vita Link sends the controls through the same
+USB cable as the picture and sound (HUD: `USB OK`). Without it, or if the Deck may not open the
+Vita's USB device, it uses Wi-Fi exactly like v0.3 (HUD: `NET OK`). Never both at once.
+`CONTROLS=auto|usb|wifi` in vitalink.conf. One-time permission (needs your password):
+see `70-vitalink-vitastream.rules`.

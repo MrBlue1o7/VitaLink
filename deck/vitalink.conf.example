@@ -27,3 +27,7 @@ AUDIO=on
 AUDIO_LATENCY_MS=30
 # 1 = write every command sent to ~/VitaLink/vitalink.log (for troubleshooting)
 VITALINK_LOG=0
+# ---- v0.4 controls over USB (vitastream-vitalink plugin on the Vita) ----
+# auto = USB when the Vita Link plugin is on the Vita and the Deck may use it, otherwise Wi-Fi
+# usb  = USB only (never Wi-Fi)     wifi = Wi-Fi only (exactly like v0.3)
+CONTROLS=auto

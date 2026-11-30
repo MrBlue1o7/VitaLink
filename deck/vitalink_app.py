@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# Vita Link v0.3 - see the PS Vita screen (udcd_uvc USB video) and control the Vita
-# (vitacompanion over Wi-Fi) from a Steam Deck or a Linux PC.
+# Vita Link v0.4 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
+# from a Steam Deck or a Linux PC.
 #
 # MIT License. Copyright (c) 2026 MrBlue1o7.
 # Permission is hereby granted, free of charge, to any person obtaining a copy of this software
@@ -11,7 +12,8 @@
 # permission notice shall be included in all copies or substantial portions of the Software.
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 #
-# Uses PySDL2 (public domain / zlib) and SDL2 (zlib) from the bundled pysdl2-dll wheel.
+# Uses PySDL2 (public domain / zlib) and SDL2 (zlib) from the bundled pysdl2-dll wheel,
+# and pyusb (BSD-3-Clause, bundled in vendor/) with the system libusb-1.0 (LGPL) for USB controls.
 # Video is read straight from V4L2 with ctypes (no OBS code, no OpenCV).
 import argparse, atexit, collections, signal, ctypes, errno, fcntl, glob, mmap, os, shlex, socket, sys, threading, time
 
@@ -23,8 +25,9 @@ import warnings; warnings.filterwarnings("ignore", message="Using SDL2 binaries"
 import sdl2
 sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
+import vitalink_usbinput as usbin
 
-VERSION = "0.3"
+VERSION = "0.4"
 VITA_W, VITA_H = 960, 544
 TOUCH_W, TOUCH_H = 1920, 1088
 
@@ -170,6 +173,8 @@ class VitaLink(threading.Thread):
         self.acks = collections.deque(maxlen=4000)  # (monotonic time, ms)
         self.backoff_level = 0
         self.errors = 0
+        self.paused = False                  # v0.4: USB controls active -> Wi-Fi sends nothing at all
+        self.idle = threading.Event()        # set once paused AND everything we pressed is released
 
     def update(self, desired):
         with self.cv:
@@ -259,12 +264,40 @@ class VitaLink(threading.Thread):
         self._drop()
         return (time.perf_counter() - t0) * 1000, reply.decode(errors="replace")
 
+    def pause(self):
+        """Stop using Wi-Fi. The thread releases anything it pressed, closes the socket, then sets idle."""
+        with self.cv:
+            self.idle.clear(); self.paused = True; self.cv.notify()
+
+    def resume(self):
+        with self.cv:
+            self.paused = False; self.idle.clear()
+            self.sent = None          # start with "release all" (also clears anything USB left behind)
+            self.status = "connecting"; self.cv.notify()
+
+    def _pause_step(self):
+        if self.sent and not self.dry:  # something is held over Wi-Fi: release it before USB takes over
+            try:
+                if self.sock is None: self._connect()
+                self._send_line("release all\n")
+                if self.logger: self.logger("wifi paused: release all sent")
+            except OSError as e:
+                if self.logger: self.logger("wifi paused: release all failed (%s)" % e)
+        self.sent = {}
+        self._drop()
+        self.status = "paused"
+        self.idle.set()
+
     def run(self):
         backoff = 0.0
         while self.running:
             with self.cv:
                 self.cv.wait(timeout=0.005)
             now = time.monotonic()
+            if self.paused:
+                if not self.idle.is_set(): self._pause_step()
+                time.sleep(0.02)
+                continue
             if self.dry:
                 cmds, new = self._diff(now)
                 if cmds:
@@ -309,11 +342,130 @@ class VitaLink(threading.Thread):
 
     def stop(self):
         self.running = False
+        if self.paused and self.idle.is_set():
+            return  # Wi-Fi never pressed anything since USB took over; don't touch the network
         if not self.dry:
             try:
                 self._drop(); self._connect(); self._send_line("release all\n")
             except OSError:
                 pass
+
+class Controls:
+    """v0.4: picks ONE transport for the controls and keeps it.
+
+    CONTROLS=auto (default): USB when the Vita runs the vitastream-vitalink plugin (vendor
+    interface present) and the device is accessible, else Wi-Fi. USB is re-checked every 2 s
+    while on Wi-Fi. Switching is a handshake, never an overlap: Wi-Fi releases everything and
+    goes quiet BEFORE the first USB packet; USB sends NEUTRAL (or is gone, and the Vita's 250 ms
+    watchdog releases) BEFORE Wi-Fi resumes with "release all".
+    CONTROLS=usb: USB only (Wi-Fi never used). CONTROLS=wifi: exactly v0.3."""
+
+    RETRY_S = 2.0
+
+    def __init__(self, mode, wifi, logger=None):
+        self.mode = mode if mode in ("auto", "usb", "wifi") else "auto"
+        self.wifi, self.logger = wifi, logger
+        self.usb = None
+        self.active = "wifi" if self.mode == "wifi" else "none"
+        self.usb_reason = "off" if self.mode == "wifi" else "checking"
+        self.next_try = 0.0
+        self.pending_usb = None   # opened sender waiting for Wi-Fi to go idle
+        self.last_reason_logged = None
+        if self.mode == "usb":
+            wifi.pause()
+
+    def _log(self, msg):
+        if self.logger: self.logger(msg)
+        print("controls:", msg, flush=True)
+
+    def _try_usb(self, now):
+        self.next_try = now + self.RETRY_S
+        snd = usbin.UsbInputSender(log=self._log)
+        snd.reconnect = False
+        try:
+            snd.open()
+        except usbin.UsbUnavailable as e:
+            self.usb_reason = e.reason
+            if e.reason != self.last_reason_logged:
+                self._log("USB controls unavailable: %s" % e); self.last_reason_logged = e.reason
+            return None
+        except Exception as e:  # never let USB problems take the app down
+            self.usb_reason = "error"
+            if "error" != self.last_reason_logged:
+                self._log("USB controls error: %s" % e); self.last_reason_logged = "error"
+            return None
+        self.last_reason_logged = None
+        return snd
+
+    def tick(self, now, desired):
+        if self.mode == "wifi":
+            self.wifi.update(desired); return
+        # USB running: feed it, or notice it died
+        if self.usb is not None:
+            if self.usb.alive():
+                self.usb.set_state(usbin.state_from_desired(desired)); return
+            self._log("USB controls lost (%s)" % (self.usb.last_err or "thread ended"))
+            try: self.usb.stop()
+            except Exception: pass
+            self.usb, self.usb_reason = None, "lost"
+            self.next_try = now + self.RETRY_S
+            if self.mode == "auto":
+                self.wifi.resume(); self.active = "wifi"
+            else:
+                self.active = "none"
+        # an opened sender waiting for the Wi-Fi handshake
+        if self.pending_usb is not None:
+            if self.wifi.idle.is_set():
+                snd, self.pending_usb = self.pending_usb, None
+                snd.state = usbin.state_from_desired(desired)
+                try:
+                    snd.start()
+                except Exception as e:
+                    self._log("USB start failed: %s" % e); snd.close_device()
+                    if self.mode == "auto": self.wifi.resume(); self.active = "wifi"
+                    return
+                self.usb, self.active, self.usb_reason = snd, "usb", "ok"
+                self._log("controls on USB (endpoint 0x%02x)" % snd.ep.bEndpointAddress)
+            return  # nothing is sent while switching (a few ms)
+        if now >= self.next_try:
+            snd = self._try_usb(now)
+            if snd is not None:
+                self.pending_usb = snd
+                self.wifi.pause()
+                return
+        if self.mode == "auto":
+            if self.active != "wifi":
+                self.active = "wifi"
+                if self.wifi.paused: self.wifi.resume()
+            self.wifi.update(desired)
+
+    def stop(self):
+        if self.pending_usb is not None:
+            self.pending_usb.close_device(); self.pending_usb = None
+        if self.usb is not None:
+            try: self.usb.stop()   # sends NEUTRAL
+            except Exception: pass
+            self.usb = None
+
+    def hud_line(self):
+        """(text, colour) for the overlay's controls line."""
+        if self.active == "usb" and self.usb is not None:
+            med, mx, rate = self.usb.write_stats()
+            t = "USB OK  WRITE %s" % (("%.1f/%.1f MS (MED/MAX 5S)  %.0f SENDS/S" % (med, mx, rate)) if med is not None else "-- MS")
+            return t, (120, 255, 120)
+        if self.mode == "usb":
+            return "USB WAITING - %s" % self.describe().split(" - ")[-1], (255, 140, 100)
+        return None, None
+
+    def describe(self):
+        why = {"no-device": "NO VITA USB", "stock-plugin": "STOCK PLUGIN", "no-permission": "NO PERMISSION - UDEV RULE",
+               "no-pyusb": "PYUSB MISSING", "no-libusb": "LIBUSB MISSING", "busy": "USB BUSY", "lost": "USB LOST",
+               "error": "USB ERROR", "checking": "CHECKING", "off": "OFF", "ok": "OK"}.get(self.usb_reason, self.usb_reason.upper())
+        if self.mode == "wifi": return "CONTROLS WIFI (CONF)"
+        if self.active == "usb": return "CONTROLS %s -> USB" % self.mode.upper()
+        if self.mode == "usb": return "CONTROLS USB ONLY - %s" % why
+        return "CONTROLS AUTO -> WIFI  (USB: %s)" % why
+
 
 class FileLog:
     """--log: one line per command sent (time, ack ms, command, Vita's reply) and every pad
@@ -476,6 +628,7 @@ class App:
         self.profile, self.mapping, problems = build_mapping(a.conf, a.profile)
         self.link = VitaLink(a.host, a.port, dry_run=a.dry_run, stick_hz=a.stick_hz, stick_step=a.stick_step,
                              logger=self.logger)
+        self.controls = Controls(a.controls, self.link, logger=self.logger)
         self.map_problems = problems
         for p in problems: print("vitalink.conf:", p, flush=True)
         if self.logger:
@@ -691,8 +844,12 @@ class App:
         med, mx, rate = lk.stats()
         net = {"ok": "NET OK", "dry-run": "NET DRY-RUN", "offline": "NET OFFLINE", "reconnecting": "NET RECONNECTING",
                "connecting": "NET CONNECTING"}.get(lk.status, lk.status.upper())
+        usb_text, usb_col = self.controls.hud_line()
+        on_usb = usb_text is not None and self.controls.active == "usb"
         lines = ["VITA LINK %s  %s" % (VERSION, self.a.host),
-                 "%s  ACK %s" % (net, ("%.0f/%.0f MS (MED/MAX 5S)  %.0f SENDS/S" % (med, mx, rate)) if med is not None else "-- MS"),
+                 usb_text if usb_text is not None else "%s  ACK %s" % (net, ("%.0f/%.0f MS (MED/MAX 5S)  %.0f SENDS/S" % (med, mx, rate)) if med is not None else "-- MS"),
+                 self.controls.describe(),
+                 ("STICK FULL RATE  PROFILE %s" % self.profile.upper()) if on_usb else
                  "STICK %d HZ%s  PROFILE %s%s" % (round(1 / lk.stick_interval), ("  BACKOFF %d" % lk.backoff_level) if lk.backoff_level else "",
                                                  self.profile.upper(), "  WIFI SAVER" if self.a.wifi_saver else ""),
                  ("VIDEO %.0f FPS  AGE %s MS" % (self.fps, "%.0f" % self.age_ms if self.age_ms is not None else "--")) if self.cap else (self.cap_err or "VIDEO OFF"),
@@ -711,13 +868,18 @@ class App:
         sdl2.SDL_RenderFillRect(self.ren, sdl2.SDL_Rect(10, 10, bw, bh))
         for i, l in enumerate(lines):
             col = (255, 255, 255)
-            if i == 1: col = (120, 255, 120) if lk.status in ("ok", "dry-run") and (med or 0) < 25 else (255, 220, 90) if lk.status == "ok" and (med or 0) < 45 else (255, 140, 100)
-            if i == 2 and lk.backoff_level: col = (255, 220, 90)
+            if i == 1: col = usb_col if usb_text is not None else (120, 255, 120) if lk.status in ("ok", "dry-run") and (med or 0) < 25 else (255, 220, 90) if lk.status == "ok" and (med or 0) < 45 else (255, 140, 100)
+            if i == 2 and self.controls.mode == "usb" and not on_usb: col = (255, 140, 100)
+            if i == 3 and lk.backoff_level and not on_usb: col = (255, 220, 90)
             draw_text(self.ren, 22, 18 + i * lh, l, s, col)
 
     def draw_badge(self):
         lk = self.link
-        if lk.status not in ("ok", "dry-run"): msg = "VITA NET " + lk.status.upper()
+        c = self.controls
+        if c.active == "usb": return
+        if c.mode == "usb": msg = "VITA USB CONTROLS: " + c.usb_reason.upper()
+        elif c.active == "none": return
+        elif lk.status not in ("ok", "dry-run"): msg = "VITA NET " + lk.status.upper()
         elif lk.backoff_level >= 2: msg = "WIFI SLOW"
         else: return
         w = ctypes.c_int(); sdl2.SDL_GetRendererOutputSize(self.ren, ctypes.byref(w), None)
@@ -770,7 +932,7 @@ class App:
             self.running = False
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, on_signal)
-        print("Vita Link %s: renderer=%s host=%s pad=%s" % (VERSION, self.renderer_name, a.host,
+        print("Vita Link %s: renderer=%s host=%s controls=%s pad=%s" % (VERSION, self.renderer_name, a.host, a.controls,
               sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"), flush=True)
         print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
               " wifi-saver" if a.wifi_saver else "", " log=" + a.log_file if a.log else ""), flush=True)
@@ -790,7 +952,7 @@ class App:
                 self.handle_event(ev, now)
             self.try_open_capture()
             self.pump_video()
-            self.link.update(self.build_desired(now))
+            self.controls.tick(now, self.build_desired(now))
             self.render(now)
             sdl2.SDL_RenderPresent(self.ren)
             if now - self.fps_t >= 1.0:
@@ -800,7 +962,10 @@ class App:
                 if a.dump: self.dump(a.dump)
                 self.running = False
         self.audio.stop()
-        self.link.update({}); time.sleep(0.15); self.link.stop()
+        self.controls.stop()
+        if not self.link.paused:
+            self.link.update({}); time.sleep(0.15)
+        self.link.stop()
         if a.verbose:
             for entry in self.link.log:
                 print("[sent]", entry, flush=True)
@@ -836,6 +1001,8 @@ def main():
     ap.add_argument("--print-map", action="store_true", help="show the button mapping and exit")
     ap.add_argument("--no-audio", action="store_true", help="don't play the Vita's USB audio (vitastream) on this device")
     ap.add_argument("--audio-latency", type=int, default=None, help="Vita audio buffer in ms (default 30)")
+    ap.add_argument("--controls", choices=("auto", "usb", "wifi"), default=None,
+                    help="controls transport: auto (USB if the Vita Link plugin is found, else Wi-Fi), usb, wifi")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--no-vsync", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
@@ -850,6 +1017,11 @@ def main():
     yes = lambda k: a.conf.get(k, "").lower() in ("1", "yes", "true", "on")
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")
+    if a.controls is None:
+        a.controls = a.conf.get("CONTROLS", "auto").strip().lower()
+        if a.controls not in ("auto", "usb", "wifi"):
+            print("vitalink.conf: CONTROLS=%s is not auto/usb/wifi, using auto" % a.controls, flush=True); a.controls = "auto"
+    if a.dry_run: a.controls = "wifi"
     a.audio = not a.no_audio and a.conf.get("AUDIO", "on").lower() not in ("0", "off", "no", "false")
     num = lambda k, f, d: f(a.conf[k]) if a.conf.get(k) else d
     if a.audio_latency is None: a.audio_latency = num("AUDIO_LATENCY_MS", int, 30)

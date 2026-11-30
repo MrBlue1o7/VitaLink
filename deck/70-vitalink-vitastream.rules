@@ -1,0 +1,4 @@
+# Vita Link: let the logged-in desktop/Game Mode user open the Vita's USB
+# device (vitastream 054c:1337) for wired controls. No other device matches.
+# Proposed for /etc/udev/rules.d/ on the Steam Deck (needs root; not installed).
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="054c", ATTR{idProduct}=="1337", TAG+="uaccess"
