@@ -43,3 +43,10 @@ CONTROLS=auto
 # v0.4.2: in the app, Select+B cycles FULL (960x544 60) -> SMOOTH (864x488 60) -> 30 FPS (960x544 30).
 # The last pick is remembered in .video-mode (it wins over VIDEO_FPS/VIDEO_SIZE); VIDEO_REMEMBER=0 turns that off.
 #VIDEO_REMEMBER=1
+
+# ---- v0.4.3 Vita screen
+# The Vita's own screen while Vita Link is open (USB video keeps streaming with it off):
+#   auto = off once the video shows, back on when Vita Link closes or the Vita is unplugged (default)
+#   on   = leave it alone          off = turn it off and leave it off after exit
+# Select + D-pad Down (F4 on a keyboard) toggles it any time. Any button on the Vita itself also lights it.
+VITA_SCREEN=auto

@@ -1,4 +1,4 @@
-# Vita Link 0.3 — Steam Deck install
+# Vita Link 0.4.3 — Steam Deck install
 
 Vita Link shows your PS Vita's screen full-screen on the Steam Deck (USB cable) and lets the Deck's
 controls drive the Vita over Wi-Fi (vitacompanion). Nothing is installed system-wide: no root,
@@ -50,6 +50,8 @@ keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Stea
 | Select + X | PS button |
 | Select + Y | Show / hide status overlay |
 | Select + A | Sharp / smooth scaling |
+| Select + B | Video mode: FULL / SMOOTH / 30 FPS (0.4.2) |
+| Select + D-pad Down | Vita's own screen off / on (0.4.3) |
 | Hold Select + Start 1.5 s | Quit Vita Link |
 
 Settings live in `~/VitaLink/vitalink.conf` (Vita IP, smooth or sharp, profile, button map, Wi-Fi saver, log).
@@ -102,3 +104,11 @@ USB cable as the picture and sound (HUD: `USB OK`). Without it, or if the Deck m
 Vita's USB device, it uses Wi-Fi exactly like v0.3 (HUD: `NET OK`). Never both at once.
 `CONTROLS=auto|usb|wifi` in vitalink.conf. One-time permission (needs your password):
 see `70-vitalink-vitastream.rules`.
+
+## v0.4.3: Vita screen off while streaming
+`VITA_SCREEN=auto` (the default) turns the Vita's own screen off once the video shows on the Deck, and back on
+when Vita Link closes or the Vita is unplugged. `on` leaves it alone; `off` leaves it off after exit too.
+Select + D-pad Down (F4 on a keyboard) toggles it any time. USB video keeps streaming with the screen off.
+This uses vitacompanion over Wi-Fi (`screen off/on`) and holds `nosleep on` while the screen is off so the Vita
+can't auto-suspend (nosleep goes back to what it was). If Vita Link crashes, run-vitalink.sh turns the screen
+back on; a button press on the Vita always lights it as well.

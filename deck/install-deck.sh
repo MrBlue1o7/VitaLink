@@ -3,13 +3,13 @@
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DEST="$HOME/VitaLink"
-echo "== Vita Link installer (v0.4.2)"
+echo "== Vita Link installer (v0.4.3)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then
   mkdir -p "$DEST"
   [ -f "$DEST/vitalink.conf" ] && cp "$DEST/vitalink.conf" /tmp/vitalink.conf.keep
-  cp -r "$SRC"/. "$DEST"/
+  cp -r --remove-destination "$SRC"/. "$DEST"/   # unlink first: never rewrite files a running Vita Link has open/mapped
   [ -f /tmp/vitalink.conf.keep ] && mv /tmp/vitalink.conf.keep "$DEST/vitalink.conf"
 fi
 # Keep the user's settings, but add the new v0.2 settings section once (all defaults = no change).
@@ -24,6 +24,10 @@ fi
 if ! grep -q '^CONTROLS=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4 controls/,/^CONTROLS=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4 controls setting to vitalink.conf"
+fi
+if ! grep -q '^VITA_SCREEN=' "$DEST/vitalink.conf"; then
+  { echo; sed -n '/^# ---- v0.4.3 Vita screen/,/^VITA_SCREEN=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
+  echo "Added the v0.4.3 Vita screen setting to vitalink.conf (VITA_SCREEN=auto)"
 fi
 chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py"
 mkdir -p "$HOME/.local/share/applications"

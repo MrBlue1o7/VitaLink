@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link video bench (v0.4.2): measures what the Vita's USB video really delivers, per mode.
+# Vita Link video bench (v0.4.2+): measures what the Vita's USB video really delivers, per mode.
 # Read-only: opens the vitastream camera, counts frames for a few seconds, closes it. Sends no controls.
 # Close the Vita Link app first (only one program can read the camera at a time).
 #   python3 vitalink_videobench.py                 # all 60/30 fps modes, 6 s each
