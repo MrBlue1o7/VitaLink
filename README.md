@@ -15,6 +15,7 @@ the Vita over the same cable. It is made of two parts:
 ![Vita Link status overlay over live Vita video](docs/images/overlay-pocket-mortys.png)
 
 *Vita Link 0.1 with the status overlay open (IP address redacted).*
+The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocket-mortys.png); replace that file (or change the path here) to update it. Hide any IP address first.
 
 ## Features
 
@@ -69,15 +70,19 @@ vitacompanion and releases everything if packets stop for 250 ms. See
 
 ### 1. Vita
 
-1. Install vitacompanion 1.11 if you have not already.
+1. Install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11) if you have not already
+   (its release has `vitacompanion.suprx` and `vitacompanion_kernel.skprx`; follow that project's README).
 2. Download `vitastream_vitalink.skprx` from the
-   [plugin releases](https://github.com/MrBlue1o7/vitastream-vitalink/releases) and copy it to `ur0:tai/`.
-3. In `ur0:tai/config.txt`, under `*KERNEL`, add `ur0:tai/vitastream_vitalink.skprx` and remove or
+   [plugin releases](https://github.com/MrBlue1o7/vitastream-vitalink/releases).
+3. Copy it to `ur0:tai/` with [VitaShell](https://github.com/TheOfficialFloW/VitaShell):
+   - **USB:** in VitaShell press Select to start USB mode, then copy the file from your computer into `ur0:tai/`.
+   - **FTP:** in VitaShell press Start, turn FTP on, and upload the file to `ur0:tai/` with an FTP client.
+4. In `ur0:tai/config.txt`, under `*KERNEL`, add `ur0:tai/vitastream_vitalink.skprx` and remove or
    comment out any `vitastream.skprx` or `udcd_uvc.skprx` line. Load only one of them.
-4. Reboot the Vita.
+5. Reboot the Vita.
 
 If the Vita ever fails to boot after a plugin change, hold **L** while powering on to skip plugins, then fix
-`config.txt` with VitaShell.
+`config.txt` with VitaShell. See [Safety and uninstall](#safety-and-uninstall).
 
 ### 2. Steam Deck
 
@@ -145,13 +150,18 @@ per pixel), not measured.
 | Mode | Resolution | Target | Video data rate |
 |---|---|---|---|
 | FULL | 960x544 | 60 FPS | 47.0 MB/s |
+| 896x504 | 896x504 | 60 FPS | 40.6 MB/s |
 | SMOOTH | 864x488 | 60 FPS | 37.9 MB/s |
 | 30 FPS | 960x544 | 30 FPS | 23.5 MB/s |
+
+896x504 is a size upstream vitastream already offers (it describes it as "almost" 60 FPS).
+Set it with `VIDEO_SIZE=896x504` in `vitalink.conf` or `--capture 896x504`. It is not in the
+Select+B cycle yet (that still goes FULL → SMOOTH → 30 FPS).
 
 Upstream vitastream measured a sustained video ceiling of about **45.0 MB/s**
 over the Vita's USB link ([measurement notes](https://github.com/devnoname120/vitastream/blob/main/docs/usb-ceiling-2026-09-19.md),
 on a Mac host, where 960x544 capture reached 52-57 FPS depending on the port).
-FULL needs slightly more than that, so it cannot hold a steady 60 FPS; SMOOTH
+FULL needs slightly more than that, so it cannot hold a steady 60 FPS; 896x504, SMOOTH
 and 30 FPS fit within it. On the Deck, one overlay reading in FULL mode showed
 51 FPS (the screenshot above, Vita Link 0.1). Delivered frame rates on the Deck
 have **not yet been benchmarked** per mode; to do it, close Vita Link and run
@@ -214,7 +224,63 @@ deck/package.sh            # writes dist/vitalink-<version>-x86_64.tar.gz
   Vita Link.
 - **Controls thread crash on replug.** 0.4.4 serializes every libusb call, which fixed the common crash, but
   a crash was still seen once afterwards. Under investigation.
-- **FULL mode is not a steady 60 FPS** (see Performance). Use SMOOTH for 60 FPS games and 30 FPS for 30 FPS games.
+- **FULL mode is not a steady 60 FPS** (see Performance). Use SMOOTH or 896x504 for 60 FPS games and 30 FPS for 30 FPS games.
+
+## Safety and uninstall
+
+Vita Link does not install custom firmware and does not permanently change the Vita.
+It needs HENkaku/Ensō and taiHEN already. What you add is a taiHEN plugin you can
+remove, and an app that lives in `~/VitaLink` on the Deck.
+
+### Is a kernel plugin safe?
+
+The Vita side is a taiHEN kernel plugin (`.skprx`), the same kind as upstream
+vitastream and common tools such as PSVshell. Kernel access is needed for the
+work it does:
+
+- capturing the screen through the Vita's hardware color converter (IFTU)
+- presenting the Vita as a USB video, audio and input device (SceUdcd)
+- injecting controller input through vitacompanion's kernel API
+- switching the panel backlight (SceOled / SceLcd)
+
+A bug in any kernel plugin can crash the Vita or, in the worst case, stop it
+booting until plugins are skipped. That is the usual risk of taiHEN plugins,
+not something unique to this one.
+
+From reading this fork's source, the plugin does not flash firmware or touch
+the bootloader, does not write to system partitions such as `os0:` or `vs0:`,
+and does not use the network (there are no socket or `sceNet` calls; USB is
+local). The only file the release plugin creates is `ur0:tai/vitastream.cfg`,
+and only if that file is not already there (two default lines, `screen=on` and
+`speakers=on`). Diagnostic builds also write a log at
+`ux0:data/vitastream_diag.txt`; the release `.skprx` is not a diagnostic build.
+
+The plugin is GPL-3.0, the source is public, and release builds are
+reproducible: `./build_vitalink.sh` on tag `v2.3-vl2` produces the published
+`vitastream_vitalink.skprx` (SHA-256 `372507bc…`, listed on the release).
+
+If the Vita fails to boot after you install it, hold **L** while powering on
+to skip plugins, then open VitaShell, comment out or delete the
+`ur0:tai/vitastream_vitalink.skprx` line in `ur0:tai/config.txt`, and reboot.
+
+### How do I uninstall?
+
+**On the Vita:** hold **L** at boot if you need to skip plugins, then in
+VitaShell comment out or remove the `ur0:tai/vitastream_vitalink.skprx` line
+in `ur0:tai/config.txt`. You can also delete that `.skprx` and, if you want,
+`ur0:tai/vitastream.cfg`. Reboot.
+
+**On the Deck:** quit Vita Link, delete `~/VitaLink`, delete
+`~/.local/share/applications/vitalink.desktop`, and remove the non-Steam
+shortcut from your Steam library. If you installed the udev rule described in
+[deck/INSTALL-DECK.md](deck/INSTALL-DECK.md), remove it with:
+
+```sh
+sudo rm /etc/udev/rules.d/70-vitalink-vitastream.rules
+sudo udevadm control --reload-rules
+```
+
+Type the `sudo` password yourself when prompted.
 
 ## Version history
 
@@ -234,4 +300,7 @@ with its Deck archive attached to the release.
 
 - Vita Link (`deck/`, docs): [MIT](LICENSE)
 - vitastream-vitalink (`vita-plugin/`): GPL-3.0, like upstream vitastream
-- Bundled pyusb: BSD-3-Clause; PySDL2: public domain / zlib; SDL2: zlib. Their license files ship in `deck/vendor/`.
+- Third-party notices, including which license files ship in the git tree versus
+  the Deck release tarball, are in [NOTICE](NOTICE). In short: the source tree's
+  `deck/vendor/` contains pyusb (BSD-3-Clause). The release archive also bundles
+  PySDL2 and SDL2, with their licenses under `vendor/` inside the tarball.

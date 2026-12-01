@@ -87,15 +87,35 @@ Vita Link plays the Vita's sound through the Deck **only while the app is open**
 connects the Vita's USB audio to your current speakers/headphones (about 30 ms delay); when you quit it
 disconnects again, even if the app crashed. Plug the Vita in before or after starting; it picks it up
 within 2 s. Settings in `vitalink.conf`: `AUDIO=on|off`, `AUDIO_LATENCY_MS=30`.
-The Vita audio input is also kept from becoming the Deck's default microphone (see `~/.config/wireplumber`).
+The app routes that audio with a temporary PipeWire loopback (`pactl`); it does not
+install any files under `~/.config/wireplumber`.
 
 ## v0.4: controls over the USB cable
 
 With the vitastream-vitalink plugin on the Vita, Vita Link sends the controls through the same
 USB cable as the picture and sound (HUD: `USB OK`). Without it, or if the Deck may not open the
 Vita's USB device, it uses Wi-Fi exactly like v0.3 (HUD: `NET OK`). Never both at once.
-`CONTROLS=auto|usb|wifi` in vitalink.conf. One-time permission (needs your password):
-see `70-vitalink-vitastream.rules`.
+`CONTROLS=auto|usb|wifi` in vitalink.conf.
+
+On many SteamOS installs, wired controls work with no extra permission (the overlay
+says `USB OK`). Try that first.
+
+If the overlay stays on `NET OK` (Wi-Fi fallback) or the installer reports that
+libusb cannot open the Vita, install the udev rule once. These commands need
+root; type your sudo password yourself when prompted:
+
+```
+sudo cp ~/VitaLink/70-vitalink-vitastream.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+Then unplug the Vita and plug it back in. To remove the rule later:
+
+```
+sudo rm /etc/udev/rules.d/70-vitalink-vitastream.rules
+sudo udevadm control --reload-rules
+```
 
 ## v0.4.4: Vita screen off while streaming
 `VITA_SCREEN=auto` (default) turns the Vita's backlight off once the video shows on the Deck. Select + D-pad Down

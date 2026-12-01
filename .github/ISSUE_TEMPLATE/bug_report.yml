@@ -1,0 +1,74 @@
+name: Bug report
+description: A problem with video, audio, controls, or installation
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please hide or crop any IP address in
+        screenshots; the status overlay can show the Vita's Wi-Fi address.
+  - type: input
+    id: vita-model
+    attributes:
+      label: Vita model
+      placeholder: "e.g. PS Vita Slim (PCH-2000), Vita 1000, PS TV"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware and CFW
+      placeholder: "e.g. 3.60, Ensō, taiHEN"
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin version
+      description: The vitastream-vitalink build on the Vita (release tag or file hash if you know it).
+      placeholder: "e.g. v2.3-vl2 / vitastream_vitalink.skprx"
+    validations:
+      required: true
+  - type: input
+    id: steamos
+    attributes:
+      label: SteamOS (or other host) version
+      placeholder: "e.g. SteamOS 3.9.5, Steam Deck LCD"
+    validations:
+      required: true
+  - type: input
+    id: cable
+    attributes:
+      label: Hub and cable
+      placeholder: "e.g. USB-C hub + micro-USB cable"
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Vita Link version
+      placeholder: "e.g. 0.4.4"
+    validations:
+      required: false
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what you saw instead. Include any overlay text (USB OK / NET OK, errors), with the IP omitted.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Plug the Vita in and wait a few seconds\n2. Open Vita Link from Steam\n3. …"
+    validations:
+      required: false
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Overlay screenshot
+      description: Attach a screenshot of the Vita Link overlay if you can. Hide or crop the Vita's IP address first.
+    validations:
+      required: false
