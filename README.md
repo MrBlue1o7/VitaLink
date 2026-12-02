@@ -115,7 +115,22 @@ Full details: [deck/INSTALL-DECK.md](deck/INSTALL-DECK.md).
 | Select + A | Sharp / smooth scaling |
 | Select + B | Video mode: FULL / SMOOTH / 30 FPS |
 | Select + D-pad Down | Vita screen off / on |
-| Hold Select + Start (1.5 s) | Quit |
+| Select + D-pad Up | **Visual control mapper** (v0.5) |
+| Select + D-pad Left | Deck touchscreen drives the Vita front / rear touch (v0.5) |
+| Hold Select + Start (1.5 s) | Quit (works everywhere, including the mapper) |
+
+### Visual control mapper (v0.5)
+
+Press **Select + D-pad Up** (F5 on a keyboard). You get a picture of the Vita, front and rear. Pick a Vita
+input, press the Deck control that should drive it, and press **Menu** to save. Vita inputs that nothing
+drives pulse amber, a small Deck outline shows which Deck control is used, and everything you press lights
+up live, with the exact stick values sent to the Vita. A = bind, X = clear, Y = front/rear, L1/R1 = undo/redo,
+B = back. Nothing is sent to the Vita while the mapper is open.
+
+![Visual mapper](docs/images/mapper/mapper-live.png)
+
+Saved mappings go to `~/VitaLink/mappings/<name>.json` and replace `PROFILE`/`MAP_*`. Set `MAPPING=off` in
+`vitalink.conf` to go back to them. Design notes: [docs/controls-mapper.md](docs/controls-mapper.md).
 
 ## Configuration
 
@@ -128,6 +143,11 @@ updates and adds new settings with defaults.
 | `CONTROLS` | `auto`, `usb`, `wifi` | `auto` | `auto` uses USB when the plugin is present |
 | `PROFILE` | `default`, `shooter`, `classic` | `default` | `shooter` puts Vita L/R on the triggers |
 | `MAP_<button>` | Vita target(s) | none | e.g. `MAP_RT=r1`, `MAP_R3="front:1700,900"`, `MAP_RB="r1+rear-ur"` |
+| `MAPPING` | name, `off` | last saved | visual-mapper profile to use; `off` = `PROFILE`/`MAP_*` |
+| `TOUCHSCREEN` | `front`, `rear` | `front` | what the Deck touchscreen drives on the Vita |
+| `MOUSE` | `touch`, `right-stick` | `touch` | mouse/trackpad cursor as touch or as the Vita right stick |
+| `ANTI_DEADZONE` | 0-0.9 | `0` | Vita stick starts moving at this fraction (for games with a big deadzone) |
+| `STICK_OUTER` | 0.5-1.0 | `1.0` | how far the Deck stick must go for a full Vita push |
 | `AUDIO` | `on`, `off` | `on` | Vita sound on the Deck while Vita Link is open |
 | `AUDIO_LATENCY_MS` | ms | `30` | lower means less delay, too low crackles |
 | `VIDEO_FPS` / `VIDEO_SIZE` | `30`/`60`, `WxH` | `60`, `960x544` | Select+B overrides and remembers |

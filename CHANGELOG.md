@@ -2,6 +2,19 @@
 
 ## Vita Link (Steam Deck app)
 
+### 0.5.0 (in development, branch feature/visual-mapper)
+- Visual control mapper (Select + D-pad Up / F5): a picture of the Vita, front and rear; press-to-bind;
+  unmapped inputs highlighted; a Deck outline showing the control in use; live input visualizer with the
+  stick values sent; undo/redo; saved as JSON profiles in `mappings/` (old `PROFILE`/`MAP_*` still work,
+  `MAPPING=off` returns to them).
+- Rear-touch mode: the Deck touchscreen can drive the Vita's rear touchpad (`TOUCHSCREEN=rear`,
+  Select + D-pad Left / F6, or the mapper).
+- Keyboard keys can be bound in the mapper; `MOUSE=right-stick` turns mouse/trackpad motion into the Vita
+  right stick.
+- Stick feel: optional `ANTI_DEADZONE` and `STICK_OUTER` (defaults keep the 0.4.4 values exactly).
+- Fix: rear-touch lower-left and lower-right used the same touch slot, so L3 + R3 together sent one touch.
+- Installer: `VITALINK_DEST` installs a side-by-side copy with its own menu entry.
+
 ### 0.4.4
 - Vita screen off is now done by the plugin itself (packet byte 19, plugin `bcdDevice 0x0101`): backlight
   only, no lock screen, relit automatically when Vita Link quits or crashes or the cable is pulled.
