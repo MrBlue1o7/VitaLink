@@ -52,3 +52,22 @@ CONTROLS=auto
 #          closes or crashes, or the cable is pulled.   off = same as auto.   on = leave it alone.
 # Select + D-pad Down (F4 on a keyboard) toggles it any time.
 VITA_SCREEN=auto
+
+# ---- v0.5 controls: visual mapper, touchscreen, mouse, stick feel
+# In the app, View(Select) + D-pad Up (F5 on a keyboard) opens the visual mapper: a picture of the Vita,
+# front and rear. Pick a Vita input, press the Deck control that should drive it, Menu saves.
+# Saved mappings live in mappings/<name>.json and the last one saved is used (it replaces PROFILE/MAP_*).
+# MAPPING=off goes back to PROFILE/MAP_* without deleting anything; MAPPING=<name> picks a saved one.
+#MAPPING=off
+# What the Deck touchscreen drives: front (default) or rear (the Vita's rear touchpad).
+# View + D-pad Left (F6) switches it while playing.
+TOUCHSCREEN=front
+# Mouse / trackpad cursor: touch (default: left click = front touch, right click = rear touch)
+# or right-stick (moving the mouse tilts the Vita's right stick; clicks still touch).
+MOUSE=touch
+#MOUSE_GAIN=0.08
+# Stick feel. DEADZONE is the Deck-side deadzone (0.15). ANTI_DEADZONE (0-0.9, default 0) makes the Vita
+# stick start moving at that fraction, for games whose own deadzone is large (the two add up otherwise).
+# STICK_OUTER (0.5-1.0, default 1.0): how far the Deck stick must go for a full Vita push.
+#ANTI_DEADZONE=0.0
+#STICK_OUTER=1.0

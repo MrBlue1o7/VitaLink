@@ -5,3 +5,5 @@ out/
 *.log
 .video-mode
 .vita-screen-off
+deck/mappings/
+deck/.active-mapping

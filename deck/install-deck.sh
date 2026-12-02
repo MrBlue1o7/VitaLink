@@ -2,8 +2,8 @@
 # Installs Vita Link into ~/VitaLink for the current user. No root, no pacman, no system changes.
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-DEST="$HOME/VitaLink"
-echo "== Vita Link installer (v0.4.4)"
+DEST="${VITALINK_DEST:-$HOME/VitaLink}"   # v0.5: VITALINK_DEST=~/VitaLink-next installs a side-by-side copy
+echo "== Vita Link installer (v0.5.0-dev)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then
@@ -25,15 +25,23 @@ if ! grep -q '^CONTROLS=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4 controls/,/^CONTROLS=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4 controls setting to vitalink.conf"
 fi
+if ! grep -q '^TOUCHSCREEN=' "$DEST/vitalink.conf"; then
+  { echo; sed -n '/^# ---- v0.5 controls/,$p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
+fi
 if ! grep -q '^VITA_SCREEN=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4.3 Vita screen/,/^VITA_SCREEN=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4.3 Vita screen setting to vitalink.conf (VITA_SCREEN=auto)"
 fi
-chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py"
+chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" "$DEST/vitalink_mapping.py" "$DEST/vitalink_mapper.py"
 mkdir -p "$HOME/.local/share/applications"
-sed "s|@DEST@|$DEST|g" "$DEST/vitalink.desktop.in" > "$HOME/.local/share/applications/vitalink.desktop"
-chmod +x "$HOME/.local/share/applications/vitalink.desktop"
-echo "Installed to $DEST and added 'Vita Link' to the app menu."
+if [ "$DEST" = "$HOME/VitaLink" ]; then
+  DESKTOP="$HOME/.local/share/applications/vitalink.desktop"; LABEL="Vita Link"
+else   # side-by-side copy: its own menu entry, never the main one
+  DESKTOP="$HOME/.local/share/applications/vitalink-$(basename "$DEST").desktop"; LABEL="Vita Link ($(basename "$DEST"))"
+fi
+sed -e "s|@DEST@|$DEST|g" -e "s|^Name=Vita Link\$|Name=$LABEL|" "$DEST/vitalink.desktop.in" > "$DESKTOP"
+chmod +x "$DESKTOP"
+echo "Installed to $DEST and added '$LABEL' to the app menu."
 echo "== Checks"
 python3 -c "import sys; sys.path.insert(0, '$DEST/vendor'); import warnings; warnings.filterwarnings('ignore'); import sdl2; v=sdl2.SDL_version(); sdl2.SDL_GetVersion(v); print('SDL', v.major, v.minor, v.patch, 'OK')"
 found=""

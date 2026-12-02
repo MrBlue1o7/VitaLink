@@ -26,8 +26,9 @@ import sdl2
 sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
 import vitalink_usbinput as usbin
+import vitalink_mapping as vmap
 
-VERSION = "0.4.4"
+VERSION = "0.5.0-dev"
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
 # ceiling, so it tops out around 50-57 fps; 864x488 (~38 MB/s) fits a full, evenly paced 60.
@@ -572,7 +573,8 @@ TRIGGER_THRESHOLD = 16000  # of 32767 (about half pull)
 # "l"/"r" are the 0x100/0x200 bits (L2/R2 on a PS TV), which ordinary Vita games ignore.
 VITA_BUTTONS = {"cross", "circle", "square", "triangle", "up", "down", "left", "right", "start", "select",
                 "ps", "l1", "r1", "l", "r", "l2", "r2", "l3", "r3"}
-REAR_ZONES = {"rear-ul": (0, 480, 272), "rear-ur": (1, 1440, 272), "rear-ll": (2, 480, 816), "rear-lr": (2, 1440, 816)}
+REAR_ZONES = {"rear-ul": (0, 480, 272), "rear-ur": (1, 1440, 272), "rear-ll": (2, 480, 816), "rear-lr": (3, 1440, 816)}
+# v0.5: rear-lr has its own slot (0.4.x put rear-ll and rear-lr both on slot 2, so holding L3+R3 sent only one)
 FRONT_SLOT = 2  # mapped front-screen taps use touch slot 2 (fingers then get slots 0-1)
 PROFILES = {
     # default: Vita L/R on the Deck bumpers, rear touch on the triggers and stick clicks (PS TV style)
@@ -622,8 +624,8 @@ def read_conf(path):
         pass
     return conf
 
-def build_mapping(conf, profile=None):
-    """Profile first, then any MAP_<NAME> lines on top. Returns ({name: targets}, problems)."""
+def merged_spec(conf, profile=None):
+    """PROFILE preset, then MAP_<NAME> lines on top -> (profile name, {deck control: 'tok+tok'}, problems)."""
     profile = (profile or conf.get("PROFILE") or "default").lower()
     problems = []
     if profile not in PROFILES:
@@ -635,6 +637,15 @@ def build_mapping(conf, profile=None):
             if name not in PAD_NAMES:
                 problems.append("unknown control %s" % k); continue
             spec[name] = v
+    return profile, spec, problems
+
+def build_mapping(conf, profile=None, spec=None):
+    """Profile first, then any MAP_<NAME> lines on top. Returns (profile, {name: targets}, problems).
+    v0.5: spec= (from a visual-mapper profile) replaces PROFILE/MAP_* entirely."""
+    if spec is None:
+        profile, spec, problems = merged_spec(conf, profile)
+    else:
+        problems = []
     mapping = {}
     for name, v in spec.items():
         try: mapping[name] = parse_target(v)
@@ -642,6 +653,24 @@ def build_mapping(conf, profile=None):
             problems.append("%s: %s, kept %s" % (name, e, PROFILES["default"].get(name, "none")))
             mapping[name] = parse_target(PROFILES["default"].get(name, "none"))
     return profile, mapping, problems
+
+def load_visual_mapping(conf, base_dir=None, name=None):
+    """v0.5: the visual mapper's saved profile, if one is active. Returns (vmap.Profile or None, problems)."""
+    base_dir = base_dir or HERE
+    name = name or vmap.active_name(base_dir, conf)
+    if not name:
+        return None, []
+    path = vmap.mapping_path(base_dir, name)
+    try:
+        prof = vmap.load_profile_file(path)
+    except (OSError, vmap.MappingError) as e:
+        return None, ["mapping %s not used (%s); using PROFILE/MAP_* settings" % (name, e)]
+    return prof, list(getattr(prof, "load_problems", []))
+
+def profile_for_editing(conf, profile=None):
+    """What the mapper opens with when no visual mapping exists yet: today's PROFILE + MAP_* as a profile."""
+    pname, spec, _ = merged_spec(conf, profile)
+    return vmap.Profile.from_spec(spec, name="my-controls", based_on=pname)
 
 KEYMAP = {  # PC keyboard -> Vita button
     sdl2.SDLK_UP: "up", sdl2.SDLK_DOWN: "down", sdl2.SDLK_LEFT: "left", sdl2.SDLK_RIGHT: "right",
@@ -651,14 +680,31 @@ KEYMAP = {  # PC keyboard -> Vita button
 STICK_KEYS = {"left-stick": (sdl2.SDLK_a, sdl2.SDLK_d, sdl2.SDLK_w, sdl2.SDLK_s),
               "right-stick": (sdl2.SDLK_j, sdl2.SDLK_l, sdl2.SDLK_i, sdl2.SDLK_k)}
 MIN_HOLD = 0.06  # every tap is held at least 60 ms so the Vita's input polling sees it
+MOUSE_STICK_HOLD = 0.05  # MOUSE=right-stick: the stick recentres this long after the mouse stops
 
-def stick_value(x, y, deadzone):
-    """SDL axes (-32768..32767) -> Vita (0..255, 128 centre) or None inside the deadzone."""
-    fx, fy = x / 32767.0, y / 32767.0
+def mouse_to_stick(dx, dy, gain):
+    """MOUSE=right-stick: one motion event (pixels) -> Vita right stick (0..255). gain = full tilt per pixel/event."""
+    fx = max(-1.0, min(1.0, dx * gain)); fy = max(-1.0, min(1.0, dy * gain))
+    if fx == 0 and fy == 0: return None
+    to = lambda v: max(0, min(255, int(round(128 + v * 127.5))))
+    return (to(fx), to(fy))
+
+def stick_value(x, y, deadzone, anti_deadzone=0.0, outer=1.0):
+    """SDL axes (-32768..32767) -> Vita (0..255, 128 centre) or None inside the deadzone.
+
+    Scaled radial deadzone: output 0 at the deadzone edge, full at `outer` (1.0 = the edge of the
+    Deck stick's travel). anti_deadzone (0-0.9) makes the output start at that fraction instead of 0,
+    for games with their own big inner deadzone (the two deadzones otherwise add up).
+    Defaults (anti 0, outer 1) give exactly the 0.4.x values."""
+    fx, fy = max(-1.0, x / 32767.0), max(-1.0, y / 32767.0)
     mag = (fx * fx + fy * fy) ** 0.5
-    if mag < deadzone:
+    if mag < deadzone or mag == 0:
         return None
-    k = min(1.0, (mag - deadzone) / (1 - deadzone)) / mag
+    outer = max(deadzone + 0.01, min(1.0, outer))
+    t = min(1.0, (mag - deadzone) / (outer - deadzone))
+    if anti_deadzone > 0:
+        t = anti_deadzone + (1.0 - anti_deadzone) * t
+    k = t / mag
     to = lambda v: max(0, min(255, int(round(128 + v * k * 127.5))))
     return (to(fx), to(fy))
 
@@ -731,7 +777,10 @@ class App:
     def __init__(self, a):
         self.a = a
         self.logger = FileLog(a.log_file) if a.log else None
-        self.profile, self.mapping, problems = build_mapping(a.conf, a.profile)
+        self.visual, vproblems = (None, []) if a.profile else load_visual_mapping(a.conf, name=a.mapping)
+        self.options = {"touchscreen": a.touchscreen, "mouse": a.mouse}
+        self.apply_profile(self.visual, log=False)
+        problems = self.map_problems_base + vproblems
         self.link = VitaLink(a.host, a.port, dry_run=a.dry_run, stick_hz=a.stick_hz, stick_step=a.stick_step,
                              logger=self.logger)
         self.controls = Controls(a.controls, self.link, logger=self.logger)
@@ -741,6 +790,8 @@ class App:
         self.screen_auto_done = a.vita_screen == "on"   # auto/off: panel off once the first video frame shows
         self.map_problems = problems
         for p in problems: print("vitalink.conf:", p, flush=True)
+        self.mapper = None
+        self.mouse_stick, self.mouse_stick_t = None, 0.0
         if self.logger:
             self.logger("profile %s, stick %d Hz step %d, deadzone %.2f%s" % (self.profile, a.stick_hz, a.stick_step,
                         a.deadzone, ", WIFI SAVER" if a.wifi_saver else ""))
@@ -765,6 +816,54 @@ class App:
         self.last_mouse_move = 0.0
         self.test_events = []
         self.trackpad = {}
+
+    # -- mapping (v0.5)
+    def apply_profile(self, prof, log=True):
+        """Use a visual-mapper profile (or None = PROFILE/MAP_* from vitalink.conf). Takes effect next frame."""
+        a = self.a
+        if prof is None:
+            self.profile, self.mapping, self.map_problems_base = build_mapping(a.conf, a.profile)
+            self.stick_src = {"left-stick": "LEFT_STICK", "right-stick": "RIGHT_STICK"}
+            self.key_bind = {}
+        else:
+            _, self.mapping, self.map_problems_base = build_mapping(a.conf, spec=prof.to_spec())
+            self.profile = prof.name
+            self.stick_src = prof.stick_sources()
+            self.key_bind = {}
+            for kname, toks in prof.key_bindings().items():
+                code = sdl2.SDL_GetKeyFromName(kname.encode())
+                if code == sdl2.SDLK_UNKNOWN: continue
+                try: self.key_bind[code] = parse_target("+".join(toks))
+                except ValueError: pass
+            for k, v in prof.options.items():
+                self.options[k] = v
+        self.visual = prof
+        if log and self.logger: self.logger("mapping now %s" % self.profile)
+
+    def open_mapper(self, now):
+        import vitalink_mapper
+        prof = self.visual.copy() if self.visual else profile_for_editing(self.a.conf, self.a.profile)
+        prof.options.setdefault("touchscreen", self.options["touchscreen"])
+        ed = vmap.Editor(prof)
+        def save(p):
+            path = vmap.save_profile(HERE, p)
+            self.apply_profile(p.copy())
+            return path
+        def close():
+            if self.mapper: self.mapper.text.close()
+            self.mapper = None
+            self.prev_pad = {b: True for b in list(PAD_NAMES.values()) if not isinstance(b, str)}  # no stray presses
+        ctx = {"get_pad": lambda: self.pad, "stick_value": lambda x, y: stick_value(x, y, self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer),
+               "save": save, "close": close, "video_tex": lambda: self.tex if self.have_frame else None,
+               "fallback_draw": draw_text, "quit": lambda: setattr(self, "running", False)}
+        self.mapper = vitalink_mapper.Mapper(self.ren, ed, ctx)
+        self.sel_combo = True
+        if self.logger: self.logger("mapper opened")
+
+    def toggle_touchscreen(self, now):
+        self.options["touchscreen"] = "rear" if self.options["touchscreen"] == "front" else "front"
+        self.fingers.clear()
+        self.toast = "DECK TOUCHSCREEN -> VITA %s TOUCH" % self.options["touchscreen"].upper(); self.toast_until = now + 2.5
 
     # -- video
     def try_open_capture(self):
@@ -885,6 +984,11 @@ class App:
         t = e.type
         if t == sdl2.SDL_QUIT:
             self.running = False
+        elif self.mapper is not None:
+            if t == sdl2.SDL_CONTROLLERDEVICEADDED and self.pad is None: self.pad = sdl2.SDL_GameControllerOpen(e.cdevice.which)
+            elif t == sdl2.SDL_CONTROLLERDEVICEREMOVED and self.pad is not None:
+                sdl2.SDL_GameControllerClose(self.pad); self.pad = None; self.open_first_pad()
+            else: self.mapper.handle_event(e)
         elif t == sdl2.SDL_KEYDOWN and not e.key.repeat:
             k = e.key.keysym.sym
             if k == sdl2.SDLK_ESCAPE and self.pad is None: self.running = False  # with a pad (Steam desktop layout maps B to Esc) use Select+Start
@@ -893,6 +997,8 @@ class App:
             elif k == sdl2.SDLK_F2: self.toggle_smooth()
             elif k == sdl2.SDLK_F3: self.cycle_video_mode(time.monotonic())
             elif k == sdl2.SDLK_F4: self.toggle_vita_screen(time.monotonic())
+            elif k == sdl2.SDLK_F5: self.open_mapper(now)
+            elif k == sdl2.SDLK_F6: self.toggle_touchscreen(now)
             else:
                 self.keys.add(k)
                 if k in KEYMAP: self.tap(KEYMAP[k], now)
@@ -915,6 +1021,8 @@ class App:
             self.fingers.pop(e.tfinger.fingerId, None)
         elif t == sdl2.SDL_MOUSEMOTION and e.motion.which != sdl2.SDL_TOUCH_MOUSEID:
             self.last_mouse_move = now
+            if self.options.get("mouse") == "right-stick":
+                self.mouse_stick = mouse_to_stick(e.motion.xrel, e.motion.yrel, self.a.mouse_gain); self.mouse_stick_t = now
             pos = self.to_touch(*self.win_to_px(e.motion.x, e.motion.y))
             if self.mouse_front is not None and pos: self.mouse_front = pos
             if self.mouse_rear is not None and pos: self.mouse_rear = pos
@@ -961,6 +1069,8 @@ class App:
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_A): self.toggle_smooth(); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_B): self.cycle_video_mode(now); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_DOWN): self.toggle_vita_screen(now); self.sel_combo = True
+                if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP): self.open_mapper(now); self.sel_combo = True; return {}
+                if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT): self.toggle_touchscreen(now); self.sel_combo = True
                 if gb(sdl2.SDL_CONTROLLER_BUTTON_START):
                     self.sel_combo = True
                     self.exit_hold_t = self.exit_hold_t or now
@@ -970,7 +1080,7 @@ class App:
             else:
                 if self.sel_down_t is not None and not self.sel_combo: self.tap("select", now)
                 self.sel_down_t, self.exit_hold_t = None, None
-            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN")
+            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT")
             for name, targets in self.mapping.items():
                 src = PAD_NAMES[name]
                 if isinstance(src, str):
@@ -989,18 +1099,30 @@ class App:
                     else: touch_map[t[1]] = t[2]
             for b in [x for x in PAD_NAMES.values() if not isinstance(x, str)] + [sdl2.SDL_CONTROLLER_BUTTON_BACK]:
                 self.prev_pad[b] = gb(b)
-            for stick, ax, ay in (("left-stick", sdl2.SDL_CONTROLLER_AXIS_LEFTX, sdl2.SDL_CONTROLLER_AXIS_LEFTY),
-                                  ("right-stick", sdl2.SDL_CONTROLLER_AXIS_RIGHTX, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)):
-                v = stick_value(ga(ax), ga(ay), self.a.deadzone)
+            axes = {"LEFT_STICK": (sdl2.SDL_CONTROLLER_AXIS_LEFTX, sdl2.SDL_CONTROLLER_AXIS_LEFTY),
+                    "RIGHT_STICK": (sdl2.SDL_CONTROLLER_AXIS_RIGHTX, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)}
+            for stick in ("left-stick", "right-stick"):
+                src = self.stick_src.get(stick)
+                if src not in axes: continue
+                ax, ay = axes[src]
+                v = stick_value(ga(ax), ga(ay), self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer)
                 if v: d["stick:" + stick] = v
+        for code, targets in self.key_bind.items():   # v0.5 keyboard bindings from the visual mapper
+            if code in self.keys:
+                for t in targets:
+                    if t[0] == "btn": btn(t[1])
+                    else: touch_map[t[1]] = t[2]
+        if self.mouse_stick and now - self.mouse_stick_t < MOUSE_STICK_HOLD:
+            d["stick:right-stick"] = self.mouse_stick
         for n, until in list(self.tap_until.items()):
             if now < until: btn(n)
             else: del self.tap_until[n]
         rp = self.mouse_rear or next(iter(self.trackpad.values()), None)
         if rp: d["touch:rear-touch 3"] = rp
         slots = list(self.fingers.values())[:3]
+        panel = "rear" if self.options.get("touchscreen") == "rear" else "front"   # v0.5: Select+Left / F6
         for i, pos in enumerate(slots):
-            d["touch:front-touch %d" % i] = pos
+            d["touch:%s-touch %d" % (panel, i)] = pos
         if self.mouse_front: d["touch:front-touch 3"] = self.mouse_front
         d.update(touch_map)  # mapped rear zones / front taps win over fingers on the same slot
         return d
@@ -1098,6 +1220,7 @@ class App:
         self.tex, self.tex_size = None, None
         self.ensure_texture()
         self.open_first_pad()
+        if getattr(self, "open_mapper_at_start", False): self.open_mapper(time.monotonic())
         self.link.start()
         self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
                                 log=(self.logger or (lambda m: print(m, flush=True)))).start()
@@ -1128,9 +1251,16 @@ class App:
                 self.handle_event(ev, now)
             self.try_open_capture()
             self.pump_video()
-            self.controls.tick(now, self.build_desired(now))
-            self.screen.tick(now)
-            self.render(now)
+            if self.mapper is not None:   # v0.5 visual mapper: nothing reaches the Vita while it is open
+                self.mapper.tick(now)
+                self.controls.tick(now, {})
+                self.screen.tick(now)
+                if self.mapper is not None: self.mapper.render(now)
+                else: self.render(now)
+            else:
+                self.controls.tick(now, self.build_desired(now))
+                self.screen.tick(now)
+                self.render(now)
             sdl2.SDL_RenderPresent(self.ren)
             if now - self.fps_t >= 1.0:
                 self.fps, self.frames, self.fps_t = self.frames / (now - self.fps_t), 0, now
@@ -1183,6 +1313,10 @@ def main():
     ap.add_argument("--log", action="store_true", help="write every command sent + pad button changes to vitalink.log")
     ap.add_argument("--log-file", default=os.path.join(HERE, "vitalink.log"))
     ap.add_argument("--print-map", action="store_true", help="show the button mapping and exit")
+    ap.add_argument("--mapping", help="visual-mapper profile name in mappings/ (default: the last one saved; MAPPING=off in vitalink.conf = old PROFILE/MAP_*)")
+    ap.add_argument("--mapper", action="store_true", help="open the visual control mapper at start (in the app: View+D-pad Up or F5)")
+    ap.add_argument("--touchscreen", choices=("front", "rear"), default=None, help="what the Deck touchscreen drives on the Vita (View+D-pad Left / F6 toggles)")
+    ap.add_argument("--mouse", choices=("touch", "right-stick"), default=None, help="mouse/trackpad cursor: touch (default) or Vita right stick")
     ap.add_argument("--no-audio", action="store_true", help="don't play the Vita's USB audio (vitastream) on this device")
     ap.add_argument("--audio-latency", type=int, default=None, help="Vita audio buffer in ms (default 30)")
     ap.add_argument("--controls", choices=("auto", "usb", "wifi"), default=None,
@@ -1232,19 +1366,34 @@ def main():
     num = lambda k, f, d: f(a.conf[k]) if a.conf.get(k) else d
     if a.audio_latency is None: a.audio_latency = num("AUDIO_LATENCY_MS", int, 30)
     if a.deadzone is None: a.deadzone = num("DEADZONE", float, 0.20 if a.wifi_saver else 0.15)
+    a.anti_deadzone = max(0.0, min(0.9, num("ANTI_DEADZONE", float, 0.0)))
+    a.stick_outer = max(0.5, min(1.0, num("STICK_OUTER", float, 1.0)))
+    a.mouse_gain = num("MOUSE_GAIN", float, 0.08)
+    a.touchscreen = (a.touchscreen or a.conf.get("TOUCHSCREEN", "front")).strip().lower()
+    if a.touchscreen not in ("front", "rear"): a.touchscreen = "front"
+    a.mouse = (a.mouse or a.conf.get("MOUSE", "touch")).strip().lower()
+    if a.mouse not in ("touch", "right-stick"): a.mouse = "touch"
     if a.stick_hz is None: a.stick_hz = num("STICK_HZ", int, 20 if a.wifi_saver else 30)
     if a.stick_step is None: a.stick_step = num("STICK_STEP", int, 6 if a.wifi_saver else 2)
     if a.print_map:
-        prof, mapping, problems = build_mapping(a.conf, a.profile)
+        vis, vprob = (None, []) if a.profile else load_visual_mapping(a.conf, name=a.mapping)
+        if vis is not None:
+            _, mapping, problems = build_mapping(a.conf, spec=vis.to_spec()); prof = "%s (visual mapper, mappings/%s.json)" % (vis.name, vmap.safe_name(vis.name))
+            st = vis.stick_sources(); print("sticks: Vita left <- %s, Vita right <- %s" % (st["left-stick"], st["right-stick"]))
+            for k, toks in sorted(vis.key_bindings().items()): print("  key %-8s -> %s" % (k, "+".join(toks)))
+        else:
+            prof, mapping, problems = build_mapping(a.conf, a.profile)
+        problems = problems + vprob
         print("profile:", prof)
         for name in PAD_NAMES:
             if name in mapping:
                 print("  %-10s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s %d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in mapping[name]) or "none"))
-        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, hold Select+Start exit")
+        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, Select+Up mapper, Select+Left touchscreen front/rear, hold Select+Start exit")
         for p in problems: print("problem:", p)
         print("sticks: %d Hz, step %d, deadzone %.2f%s" % (a.stick_hz, a.stick_step, a.deadzone, "  (Wi-Fi saver)" if a.wifi_saver else ""))
         return 1 if problems else 0
     app = App(a)
+    if a.mapper: app.open_mapper_at_start = True
     for item in filter(None, a.test_keys.split(",")):
         t, kind, name = item.split(":")
         app.test_events.append((float(t), kind, sdl2.SDL_GetKeyFromName(name.encode())))
