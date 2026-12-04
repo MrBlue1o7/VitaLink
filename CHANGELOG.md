@@ -3,6 +3,11 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Vita plugin (vita-plugin 1634aa1): USB audio no longer stays silent.** The plugin started audio inside
+  the USB "set alternate setting" callback; when the previous session was still stopping, the wait there
+  failed (0x80027101) and was never retried, so the Deck listened to an endpoint that sent nothing (the
+  Vita kept playing on its own speaker). Audio start now runs in the plugin's own thread, waits for the
+  old session to stop, and retries with a bounded backoff (20 ms doubling to 500 ms, 10 tries).
 - **Fix (0.5.1 regression): full UP on the left stick was sent as full DOWN ("up looks held").** In Game
   Mode the pad is Steam's virtual gamepad, which SDL names "Steam Deck Controller" 28de:1205 but reads
   through evdev, where -32768 is a real full up. The -32768 unwrap now applies only when SDL reads the
