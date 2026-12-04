@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deck:
+    name: Deck app tests
+    runs-on: ubuntu-24.04
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+      VITALINK_PROTOCOL_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the protocol vectors live in the plugin repository
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the SDL bindings the app expects
+        run: python3 -m pip install --quiet PySDL2==0.9.17 pysdl2-dll==2.32.10
+
+      - name: Everything compiles
+        run: python3 -m compileall -q deck
+
+      - name: Controls transport (USB/Wi-Fi handshake)
+        working-directory: deck
+        run: python3 tests/test_controls_v04.py
+
+      - name: Mapping, mapper and stick conversion
+        working-directory: deck
+        run: python3 tests/test_mapping_v05.py
+
+      - name: Doctor checks
+        working-directory: deck
+        run: python3 tests/test_doctor.py
+
+      - name: Protocol conformance against the Vita-side parser vectors
+        working-directory: deck
+        run: python3 tests/test_protocol_vectors.py
+
+      - name: Mirror protocol and controls tests
+        working-directory: deck
+        run: python3 tests/test_mirror.py
+
+      - name: Mirror pipeline dry run (test pattern, no USB, no window)
+        working-directory: deck
+        run: python3 vitalink_mirror.py --dry-run --headless --source test --duration 1
+
+      - name: Doctor report on a machine with no Vita
+        working-directory: deck
+        run: |
+          python3 vitalink_app.py --doctor > doctor.txt || true
+          cat doctor.txt
+          grep -q "Vita Link doctor" doctor.txt
+
+      - name: Installer keeps the user's settings
+        run: |
+          export HOME="$(mktemp -d)"
+          mkdir -p "$HOME/VitaLink"
+          printf 'VITA_IP=192.0.2.10\n# mine\nPROFILE=shooter\n' > "$HOME/VitaLink/vitalink.conf"
+          ./deck/install-deck.sh
+          grep -q '^PROFILE=shooter' "$HOME/VitaLink/vitalink.conf" || (echo "PROFILE lost" && exit 1)
+          grep -q '^CONTROLS=' "$HOME/VitaLink/vitalink.conf" || (echo "CONTROLS not added" && exit 1)
+          test -x "$HOME/.local/share/applications/vitalink.desktop"
+          test -x "$HOME/.local/share/applications/vitalink-mirror.desktop"
+          python3 "$HOME/VitaLink/vitalink_app.py" --print-map > /dev/null
+          python3 "$HOME/VitaLink/vitalink_app.py" --doctor > /dev/null || true
+          test -f "$HOME/VitaLink/vitalink_doctor.py"
+
+      - name: Release archive builds
+        run: ./deck/package.sh
+
+
+      - name: Upload downloadable Steam Deck package
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitalink-deck-package
+          path: dist/vitalink-*-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 30

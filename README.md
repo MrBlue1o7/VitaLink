@@ -30,6 +30,12 @@ The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocke
 - **Vita screen off while streaming**, backlight only: no lock screen, and it lights again by itself
   when Vita Link quits or the cable is pulled.
 - **Status overlay** with transport, frame rate and frame-gap statistics.
+- **"Why isn't it working?" doctor** (Select + D-pad Right, or `--doctor`): checks SDL, libusb, the
+  Vita's USB device and input interface, the plugin version, video, audio and controls, and prints a
+  repair step for each. The report is redacted, so it can be pasted into an issue.
+- **Mirror mode (experimental)** sends the Deck's screen to the Vita and routes Vita controls back to
+  a virtual Deck gamepad. It requires a custom VitaSDK build and has not been validated on hardware;
+  see [the setup and status guide](docs/mirror-setup.md) before attempting it.
 
 ## How it works
 
@@ -66,6 +72,10 @@ vitacompanion and releases everything if packets stop for 250 ms. See
 | Host | Steam Deck, SteamOS 3.9.5 | Steam Deck OLED, other SteamOS versions, desktop Linux |
 | Connection | USB-C hub + micro-USB cable | direct USB-C to micro-USB cable, other hubs |
 
+The table above is the maintainer's own setup. Runtime results are collected separately, with an
+evidence level per row, in [docs/compatibility.md](docs/compatibility.md); that page also explains why
+it is not the same thing as the plugin's static firmware coverage.
+
 ## Installation
 
 ### 1. Vita
@@ -86,11 +96,12 @@ If the Vita ever fails to boot after a plugin change, hold **L** while powering 
 
 ### 2. Steam Deck
 
-1. Download `vitalink-<version>-x86_64.tar.gz` from the [releases](https://github.com/MrBlue1o7/VitaLink/releases).
-2. In Desktop Mode, open Konsole where you saved it and run:
+1. Download the release archive, `vitalink-<version>-x86_64.tar.gz`, from the
+   [releases](https://github.com/MrBlue1o7/VitaLink/releases).
+2. In Desktop Mode, open Konsole where you saved it and run it, with the version you downloaded:
    ```sh
-   tar xzf vitalink-0.4.4-x86_64.tar.gz
-   ./VitaLink-0.4.4/install-deck.sh
+   tar xzf vitalink-<version>-x86_64.tar.gz
+   ./VitaLink-<version>/install-deck.sh
    ```
    Everything goes into `~/VitaLink`. Nothing system-wide is changed, so SteamOS updates do not remove it.
 3. In Steam, choose **Games > Add a Non-Steam Game to My Library**, tick **Vita Link** and add it.
@@ -117,6 +128,7 @@ Full details: [deck/INSTALL-DECK.md](deck/INSTALL-DECK.md).
 | Select + D-pad Down | Vita screen off / on |
 | Select + D-pad Up | **Visual control mapper** (v0.5) |
 | Select + D-pad Left | Deck touchscreen drives the Vita front / rear touch (v0.5) |
+| Select + D-pad Right | **Doctor:** why isn't it working? (v0.5, F7 on a keyboard) |
 | Hold Select + Start (1.5 s) | Quit (works everywhere, including the mapper) |
 
 ### Visual control mapper (v0.5)
@@ -188,6 +200,9 @@ have **not yet been benchmarked** per mode; to do it, close Vita Link and run
 `python3 ~/VitaLink/vitalink_videobench.py`, which prints frames per second,
 distinct frames per second and frame-gap statistics for each mode.
 
+[docs/benchmarks.md](docs/benchmarks.md) holds the reference rig, the same numbers labelled
+calculated / measured on one setup / reproduced, and a template for contributing a run of your own.
+
 ### Latency and battery
 
 | Measurement | Result | How to measure |
@@ -236,6 +251,15 @@ To build the release archive, which bundles PySDL2 and SDL2 into `vendor/`:
 deck/package.sh            # writes dist/vitalink-<version>-x86_64.tar.gz
 ```
 
+Tests, also run by CI on every push (from `deck/`; the protocol test needs the submodule):
+
+```sh
+python3 tests/test_controls_v04.py
+python3 tests/test_mapping_v05.py
+python3 tests/test_doctor.py
+python3 tests/test_protocol_vectors.py
+```
+
 ## Known issues
 
 - **Audio sometimes fails to start after quick replugs.** The Deck then plays static or nothing while the
@@ -245,6 +269,37 @@ deck/package.sh            # writes dist/vitalink-<version>-x86_64.tar.gz
 - **Controls thread crash on replug.** 0.4.4 serializes every libusb call, which fixed the common crash, but
   a crash was still seen once afterwards. Under investigation.
 - **FULL mode is not a steady 60 FPS** (see Performance). Use SMOOTH or 896x504 for 60 FPS games and 30 FPS for 30 FPS games.
+
+## Mirror mode (v0.5, experimental)
+
+The other direction: **your Deck's screen on the Vita**, with the Vita's buttons and sticks driving
+whatever is running on the Deck. No network, no second app on the Vita — the plugin's vendor
+interface gets an alternate setting that carries frames instead of control packets.
+
+```sh
+python3 ~/VitaLink/vitalink_mirror.py                 # 480x272 at 30 fps
+python3 ~/VitaLink/vitalink_mirror.py --source test   # works without a compositor
+python3 ~/VitaLink/vitalink_mirror.py --dry-run --headless --duration 5
+```
+
+It needs a plugin built with `VITALINK_MIRROR=1` (`bcdDevice 0x0102`) and `/dev/uinput` writable so
+the Vita looks like a normal gamepad to the game. The window reports what is connected, what is not,
+and what to do about it, then shows the outgoing picture with live frames/s, Mbit/s, latency and
+drops. Setup, options, the control mapping and the troubleshooting table are in
+[docs/mirror.md](docs/mirror.md); the firmware side is
+[docs/mirror.md](https://github.com/MrBlue1o7/vitastream-vitalink/blob/vitalink/docs/mirror.md) in the
+plugin repository.
+
+## Troubleshooting: the doctor
+
+`python3 ~/VitaLink/vitalink_app.py --doctor` checks the things that make a setup fail and prints one
+line per check with a repair step: PySDL2/SDL, libusb, pyusb, whether the Vita enumerates, whether the
+input interface exists, the advertised plugin version, the video node and camera, the audio source, and
+which controls transport is live. `--doctor-report report.txt` writes it to a file; IP addresses and
+home folders are already removed. In the app, the same report is Select + D-pad Right (F7).
+
+What each check means, and what it deliberately cannot prove (USB input is one-way), is in
+[docs/diagnostics.md](docs/diagnostics.md).
 
 ## Safety and uninstall
 

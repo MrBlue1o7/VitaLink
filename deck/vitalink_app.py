@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.4.4 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.5.0-dev - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -816,6 +816,7 @@ class App:
         self.last_mouse_move = 0.0
         self.test_events = []
         self.trackpad = {}
+        self.doctor = None   # Select + D-pad Right / F7: the doctor's short report, or None
 
     # -- mapping (v0.5)
     def apply_profile(self, prof, log=True):
@@ -864,6 +865,39 @@ class App:
         self.options["touchscreen"] = "rear" if self.options["touchscreen"] == "front" else "front"
         self.fingers.clear()
         self.toast = "DECK TOUCHSCREEN -> VITA %s TOUCH" % self.options["touchscreen"].upper(); self.toast_until = now + 2.5
+
+    # -- doctor (v0.5): "why isn't it working?"
+    def open_doctor(self, now):
+        """Select + D-pad Right / F7. Runs the probes once and shows the short report; a second
+        press closes it. `--doctor` prints the same checks with their repair steps."""
+        if self.doctor is not None:
+            self.doctor = None
+            return
+        import vitalink_doctor
+        ctx = {"version": VERSION, "controls": self.controls, "streaming": self.cap is not None,
+               "fps": self.fps, "age_ms": self.age_ms, "audio_enabled": self.a.audio,
+               "profile": self.profile, "map_problems": self.map_problems, "capture_error": self.cap_err}
+        self.doctor = vitalink_doctor.report_lines(vitalink_doctor.run_all(ctx))
+        if self.logger:
+            for text, _status in self.doctor:
+                self.logger("doctor %s" % text)
+
+    def draw_doctor(self, w, h):
+        lines = self.doctor or []
+        if not lines:
+            return
+        s = 2 if len(lines) > 14 else 3
+        lh = 8 * s
+        bw = min(w - 20, max(len(t) for t, _ in lines) * 4 * s + 24)
+        bh = min(h - 20, len(lines) * lh + 16)
+        sdl2.SDL_SetRenderDrawBlendMode(self.ren, sdl2.SDL_BLENDMODE_BLEND)
+        sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 235)
+        sdl2.SDL_RenderFillRect(self.ren, sdl2.SDL_Rect(10, 10, bw, bh))
+        colours = {"ok": (120, 255, 120), "warn": (255, 220, 90), "fail": (255, 140, 100), "skip": (200, 200, 200)}
+        for i, (text, status) in enumerate(lines):
+            if 18 + (i + 1) * lh > bh + 10:
+                break
+            draw_text(self.ren, 22, 18 + i * lh, text, s, colours.get(status, (255, 255, 255)))
 
     # -- video
     def try_open_capture(self):
@@ -999,6 +1033,7 @@ class App:
             elif k == sdl2.SDLK_F4: self.toggle_vita_screen(time.monotonic())
             elif k == sdl2.SDLK_F5: self.open_mapper(now)
             elif k == sdl2.SDLK_F6: self.toggle_touchscreen(now)
+            elif k == sdl2.SDLK_F7: self.open_doctor(now)
             else:
                 self.keys.add(k)
                 if k in KEYMAP: self.tap(KEYMAP[k], now)
@@ -1071,6 +1106,7 @@ class App:
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_DOWN): self.toggle_vita_screen(now); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP): self.open_mapper(now); self.sel_combo = True; return {}
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT): self.toggle_touchscreen(now); self.sel_combo = True
+                if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT): self.open_doctor(now); self.sel_combo = True
                 if gb(sdl2.SDL_CONTROLLER_BUTTON_START):
                     self.sel_combo = True
                     self.exit_hold_t = self.exit_hold_t or now
@@ -1080,7 +1116,7 @@ class App:
             else:
                 if self.sel_down_t is not None and not self.sel_combo: self.tap("select", now)
                 self.sel_down_t, self.exit_hold_t = None, None
-            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT")
+            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT", "DPAD_RIGHT")
             for name, targets in self.mapping.items():
                 src = PAD_NAMES[name]
                 if isinstance(src, str):
@@ -1196,6 +1232,8 @@ class App:
             self.draw_overlay(now)
         else:
             self.draw_badge()
+        if self.doctor is not None:
+            self.draw_doctor(w, h)
         if now < self.toast_until:
             sdl2.SDL_SetRenderDrawBlendMode(self.ren, sdl2.SDL_BLENDMODE_BLEND)
             sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 190)
@@ -1323,6 +1361,10 @@ def main():
                     help="controls transport: auto (USB if the Vita Link plugin is found, else Wi-Fi), usb, wifi")
     ap.add_argument("--vita-screen", choices=("auto", "on", "off"), default=None,
                     help="Vita's own screen while streaming: auto/off = backlight off while streaming (default auto), on = leave it alone")
+    ap.add_argument("--doctor", action="store_true",
+                    help="'why isn't it working?': check USB, video, audio and controls, print a "
+                         "redacted report and exit (non-zero when something is broken)")
+    ap.add_argument("--doctor-report", metavar="PATH", help="with --doctor: also write the report to PATH")
     ap.add_argument("--no-video", action="store_true")
     ap.add_argument("--no-vsync", action="store_true")
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
@@ -1375,6 +1417,20 @@ def main():
     if a.mouse not in ("touch", "right-stick"): a.mouse = "touch"
     if a.stick_hz is None: a.stick_hz = num("STICK_HZ", int, 20 if a.wifi_saver else 30)
     if a.stick_step is None: a.stick_step = num("STICK_STEP", int, 6 if a.wifi_saver else 2)
+    if a.doctor:
+        import vitalink_doctor
+        checks = vitalink_doctor.run_all({"version": VERSION, "audio_enabled": a.audio,
+                                          "controls": None, "streaming": False})
+        report = vitalink_doctor.format_report(checks, {"version": VERSION})
+        print(report, flush=True)
+        if a.doctor_report:
+            try:
+                with open(a.doctor_report, "w") as f:
+                    f.write(report + "\n")
+                print("report written to %s" % a.doctor_report, flush=True)
+            except OSError as e:
+                print("could not write %s: %s" % (a.doctor_report, e), flush=True)
+        return 0 if vitalink_doctor.verdict(checks) != vitalink_doctor.FAIL else 1
     if a.print_map:
         vis, vprob = (None, []) if a.profile else load_visual_mapping(a.conf, name=a.mapping)
         if vis is not None:

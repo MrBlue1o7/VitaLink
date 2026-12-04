@@ -26,3 +26,32 @@ If the app and the plugin are both involved, prefer this repo.
 See the Building section of the [README](README.md). The plugin needs
 VitaSDK; the Deck app is plain Python 3. `git clone --recursive` is
 required if you need `vita-plugin/`.
+
+## Tests
+
+CI runs these on every push; run them before sending a change.
+
+```sh
+python3 deck/tests/test_controls_v04.py       # USB/Wi-Fi handover, no overlap
+python3 deck/tests/test_mapping_v05.py        # mapping model, mapper, stick conversion
+python3 deck/tests/test_doctor.py             # diagnostics report
+python3 deck/tests/test_protocol_vectors.py   # packet encoder against the shared vectors
+make -C tests test                            # plugin repository
+make -C tests test-vitalink-core              # input core + parser vectors, no VitaSDK
+```
+
+The protocol vectors (`vita-plugin/tests/protocol-vectors.json`) are the one
+definition of the wire format: the plugin's parser test and the app's encoder
+test both read them, so a change to the packet layout updates the JSON once, and
+neither side can quietly drift. The packet layout and the rules for what a
+receiver must ignore are in [docs/protocol.md](docs/protocol.md).
+
+Not covered by CI, and stated as such in the docs: anything that needs a Vita, a
+Deck, a hub or a firmware image. Those results go in the compatibility matrix,
+not in a test.
+
+## Reporting
+
+`python3 deck/vitalink_app.py --doctor` prints a redacted report; attach it to a
+bug report instead of a screenshot of the overlay. What it cannot prove, and why,
+is in [docs/diagnostics.md](docs/diagnostics.md).

@@ -1,0 +1,105 @@
+name: Compatibility report
+description: Report what actually works (or does not) on your hardware, with enough detail to reproduce it.
+title: "Compatibility: <Vita model> <firmware> on <host>"
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. Rows are added to [docs/compatibility.md](../blob/main/docs/compatibility.md)
+        only when the setup is described fully: a result nobody can reproduce stays "open".
+        Run `vitalink_app.py --doctor` first; it redacts IP addresses and home folders already.
+  - type: input
+    id: vita
+    attributes:
+      label: Vita model and firmware
+      placeholder: PS Vita Slim (PCH-2000), firmware 3.60, Ensō
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin release and SHA-256
+      placeholder: vitastream-vitalink v2.3-vl2, 372507bc...
+    validations:
+      required: true
+  - type: input
+    id: vitacompanion
+    attributes:
+      label: vitacompanion version
+      placeholder: "1.11"
+    validations:
+      required: true
+  - type: input
+    id: vitallink
+    attributes:
+      label: Vita Link version
+      placeholder: 0.5.0 (or the release tag)
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host, OS version and renderer
+      placeholder: Steam Deck LCD, SteamOS 3.9.5
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: USB topology
+      description: Direct port or hub model, and the cable type (data or charge-only).
+      placeholder: USB-C hub (model), micro-USB data cable, hub's front port
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor report
+      description: Output of `python3 ~/VitaLink/vitalink_app.py --doctor`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: bench
+    attributes:
+      label: Video benchmark
+      description: Output of `python3 ~/VitaLink/vitalink_videobench.py --seconds 10`.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: results
+    attributes:
+      label: What worked
+      options:
+        - label: Video
+        - label: Audio
+        - label: USB controls
+        - label: Wi-Fi fallback controls
+        - label: Front touch (Deck touchscreen)
+        - label: Rear touch
+        - label: Vita panel off while streaming
+        - label: Replug recovery (video, audio, controls come back)
+        - label: Quick replug recovery
+  - type: input
+    id: mode
+    attributes:
+      label: Video mode used
+      placeholder: SMOOTH (864x488@60)
+  - type: textarea
+    id: issues
+    attributes:
+      label: What did not work
+      description: Symptoms, whether the Vita's own panel was on (`VITA_SCREEN=on`), and anything that differed between attempts.
+    validations:
+      required: false
+  - type: dropdown
+    id: level
+    attributes:
+      label: How was this tested?
+      options:
+        - Full recipe from docs/compatibility.md
+        - Partial (please say which steps in "What did not work")
+    validations:
+      required: true

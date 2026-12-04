@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vita Link Mirror (Experimental)
+Comment=Experimental Deck screen to Vita mode
+Exec=python3 "@DEST@/vitalink_mirror.py"
+Path=@DEST@
+Icon=input-gaming
+Terminal=false
+Categories=Game;

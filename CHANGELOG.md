@@ -3,6 +3,17 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Mirror mode (experimental): the Deck's screen on the Vita.** `vitalink_mirror.py` captures the
+  Deck, sends 480x272 RGB565 frames over USB (the vendor interface's alternate setting 1) and turns
+  the Vita's controller state into a uinput gamepad, so a game on the Deck plays handheld on the Vita.
+  Setup window with a live status list, session view with fps / Mbit/s / latency / drops, `--dry-run`
+  and a built-in test pattern. Needs a plugin built with `VITALINK_MIRROR=1`; see `docs/mirror.md`.
+- **Doctor: "why isn't it working?"** Select + D-pad Right (F7) shows a short report in the app;
+  `--doctor` prints the full version and `--doctor-report PATH` writes it to a file. It checks
+  PySDL2/SDL, libusb, pyusb, the Vita's USB device and input interface, the advertised plugin version,
+  the video node and camera, the audio source and the controls transport, and gives a repair step per
+  failing check. IP addresses and home folders are redacted; nothing is claimed about input the Vita
+  did not confirm (USB is one-way).
 - Visual control mapper (Select + D-pad Up / F5): a picture of the Vita, front and rear; press-to-bind;
   unmapped inputs highlighted; a Deck outline showing the control in use; live input visualizer with the
   stick values sent; undo/redo; saved as JSON profiles in `mappings/` (old `PROFILE`/`MAP_*` still work,
@@ -14,6 +25,11 @@
 - Stick feel: optional `ANTI_DEADZONE` and `STICK_OUTER` (defaults keep the 0.4.4 values exactly).
 - Fix: rear-touch lower-left and lower-right used the same touch slot, so L3 + R3 together sent one touch.
 - Installer: `VITALINK_DEST` installs a side-by-side copy with its own menu entry.
+- Tests and CI: controls, mapping, doctor and cross-repository protocol conformance run on every push;
+  a sandboxed installer run checks that a user's `vitalink.conf` survives an update.
+- Docs: [benchmarks](docs/benchmarks.md) (evidence labels and a contribution template),
+  [compatibility](docs/compatibility.md) (evidence levels, test recipe, issue form) and
+  [diagnostics](docs/diagnostics.md).
 
 ### 0.4.4
 - Vita screen off is now done by the plugin itself (packet byte 19, plugin `bcdDevice 0x0101`): backlight
@@ -51,6 +67,19 @@
   status overlay.
 
 ## vitastream-vitalink (plugin)
+
+### Unreleased (repository, no firmware change)
+- **Mirror mode, opt-in (`VITALINK_MIRROR=1`, bcdDevice 0x0102):** alternate setting 1 on the vendor
+  interface carries the host's screen as bulk RGB565 chunks on the same OUT endpoint; the Vita
+  assembles frames in any order, converts them into the panel buffer it is already showing, and
+  answers EP0 vendor reads with its controller state. Default builds are unchanged.
+  Design, risks and the hardware checklist: `docs/mirror.md`.
+- Shared protocol conformance vectors (`tests/protocol-vectors.json`): the same file drives the
+  Vita-side parser test (`tests/test_vl_protocol.c`) and the Deck app's encoder test.
+- Installer core (`src/tai_config.c`): a host-tested, I/O-free checker, planner, diff, byte-preserving
+  editor and verifier for `ur0:tai/config.txt`, with a backup checksum. Design and remaining on-device
+  work: `docs/vita-installer.md`.
+- CI: host tests for video, audio, USB, config, the input core, the protocol vectors and the installer.
 
 ### v2.3-vl2
 - Backlight on/off request in packet byte 19; `bcdDevice 0x0101`.
