@@ -82,7 +82,7 @@ check("chunk count is clamped", len(mirror.frame_records(frame, 2, 0)) == 1
       and len(mirror.frame_records(frame, 2, 1000)) == mirror.MAX_CHUNKS)
 
 # ---------------------------------------------------------------- 4. the Vita's reply
-alive = struct.pack("<2sBBII4BHH", b"VI", 1, 1, 0x4400, 10, 250, 128, 128, 77, 0)
+alive = struct.pack("<2sBBI4BHH", b"VI", 1, 1, 0x4400, 10, 250, 128, 128, 77, 0)
 parsed = mirror.parse_input(alive)
 check("input reply parses", parsed and parsed["alive"] and parsed["buttons"] == 0x4400, parsed)
 check("sticks and frame id", parsed["left"] == (10, 250) and parsed["right"] == (128, 128)

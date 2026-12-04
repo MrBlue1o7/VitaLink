@@ -143,11 +143,12 @@ def main():
         name = vector["name"]
         expected = layout(vector)
         check(name, len(expected) == PACKET, "vector builder produced %d bytes" % len(expected))
-        check(name, expected[0:2] == b"VL" and expected[6:8] == bytes([PACKET, 0]),
-              "vector is not a well-formed v1 packet")
         if not vector.get("host", True):
+            # malformed on purpose (bad magic, wrong length field...): the Vita side covers these
             parser_only += 1
             continue
+        check(name, expected[0:2] == b"VL" and expected[6:8] == bytes([PACKET, 0]),
+              "vector is not a well-formed v1 packet")
         state = state_for(vector)
         packet = usbin.build_packet(state, vector.get("seq", 0), vector.get("flags", 0),
                                     vector.get("host_time_ms", 0), vector.get("display", 0))
