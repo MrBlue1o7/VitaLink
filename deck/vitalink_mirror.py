@@ -209,6 +209,26 @@ class ProcessSource(Source):
                 if left <= 0 or self.proc.poll() is not None:
                     self.close()
                     raise MirrorError("error", "%s: no frame within %.0f s" % (name, first_frame_s))
+        # gamescope's PipeWire stream only sends a frame when the screen changes. A reader thread
+        # keeps the newest frame and read() repeats it at the target rate, so the Vita keeps getting
+        # data (its link watchdog is 500 ms) and the Vita's input keeps being polled on a still screen.
+        self.cond = threading.Condition()
+        self.latest, self.seq, self.ended = self.first, 0, False
+        self.last_seq, self.next_t = -1, time.monotonic()
+        self.reader = threading.Thread(target=self._reader, daemon=True, name="mirror-capture")
+        self.reader.start()
+
+    def _reader(self):
+        while True:
+            try:
+                frame = self._read_exact()
+            except (EOFError, OSError, ValueError):
+                with self.cond:
+                    self.ended = True; self.cond.notify_all()
+                return
+            with self.cond:
+                self.latest, self.seq = frame, self.seq + 1
+                self.cond.notify_all()
 
     def _read_exact(self):
         """A pipe returns short reads, so keep asking until a whole frame has arrived."""
@@ -222,10 +242,26 @@ class ProcessSource(Source):
         return b"".join(parts)
 
     def read(self):
-        if self.first is not None:
-            frame, self.first = self.first, None
-            return frame
-        return self._read_exact()
+        """The newest frame, at most fps times a second; the last one again on a still screen."""
+        period = 1.0 / max(1, self.fps)
+        with self.cond:
+            deadline = max(self.next_t, time.monotonic())
+            while self.seq == self.last_seq and not self.ended:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.cond.wait(left)
+            if self.ended and self.seq == self.last_seq:
+                raise EOFError("capture ended")
+            if self.latest is None:
+                self.cond.wait(period)
+                if self.latest is None:
+                    if self.ended:
+                        raise EOFError("capture ended")
+                    return None
+            self.last_seq = self.seq
+            self.next_t = max(self.next_t + period, time.monotonic())
+            return self.latest
 
     def close(self):
         try:

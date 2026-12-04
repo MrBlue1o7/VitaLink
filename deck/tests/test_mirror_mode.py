@@ -88,6 +88,19 @@ producer = [sys.executable, "-c", "import sys,time\nwhile True:\n sys.stdout.buf
 ps = vm.ProcessSource(producer, 64, 64, 30, "fake", first_frame_s=3)
 f1, f2 = ps.read(), ps.read(); ps.close()
 check("process source: whole frames", len(f1) == len(f2) == 64 * 64 * 2 and f1[:2] == b"\x01\x02")
+still = [sys.executable, "-c", "import sys,time\nsys.stdout.buffer.write(bytes([3,4])*64*64); sys.stdout.flush(); time.sleep(30)"]
+ps = vm.ProcessSource(still, 64, 64, 20, "still", first_frame_s=3)
+t0 = time.monotonic(); frames = [ps.read() for _ in range(10)]; dt = time.monotonic() - t0; ps.close()
+check("still screen: the last frame is repeated at the frame rate (keeps the Vita's 500 ms watchdog fed)",
+      all(f and f[:2] == b"\x03\x04" for f in frames) and 0.3 < dt < 1.5, dt)
+short = [sys.executable, "-c", "import sys,time\nsys.stdout.buffer.write(bytes([5,6])*64*64*2); sys.stdout.flush(); time.sleep(0.5)"]
+ps = vm.ProcessSource(short, 64, 64, 50, "short", first_frame_s=3)
+try:
+    for _ in range(20): ps.read()
+    ended = False
+except EOFError:
+    ended = True
+check("capture process ending -> EOFError (worker stops)", ended)
 
 hold = {}
 check("Vita stop: not pressed", not vm.vita_stop_held({"buttons": 0x1}, 0.0, hold))
