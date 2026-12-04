@@ -3,6 +3,12 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Fix: the Vita's audio kept playing on the Deck after closing Vita Link from Steam (Game Mode).** Steam
+  ends a game by killing its whole process tree, which also killed the helper meant to unload the audio
+  loopback when Vita Link dies. The helper now runs as a transient `systemd --user` unit outside Steam's
+  tree and watches a heartbeat on the state file (no pid), so it unloads within ~10 s of any death,
+  including SIGKILL. SIGTERM/SIGHUP/SIGINT now unload the audio first, before anything else; log writes
+  to a closed pipe can no longer interrupt the cleanup. Startup still removes stale loopbacks.
 - `STICK_RANGE_CAP=lo-hi` (off by default), e.g. `2-253`: clamps every stick value sent to the Vita, so
   full down is 253 instead of 255. A test for LBP's layer-down; shown as `CAP 2-253` on the overlay's SENT
   line and as "range cap" in the mapper's stick inspector.

@@ -1391,14 +1391,20 @@ class App:
         self.open_first_pad()
         if getattr(self, "open_mapper_at_start", False): self.open_mapper(time.monotonic())
         self.link.start()
+        def say(m):   # a closed pipe (Steam killed tee first) must never stop the cleanup
+            try: print(m, flush=True)
+            except (OSError, ValueError): pass
         self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
-                                log=(self.logger or (lambda m: print(m, flush=True)))).start()
+                                log=(self.logger or say)).start()
         atexit.register(self.audio.stop)
         def on_signal(signum, frame):
-            if not self.running:          # second signal: give up waiting, but still clean up audio
-                self.audio.stop(); os._exit(1)   # the plugin relights the Vita panel when packets stop
+            # v0.5.2: unload the Vita audio first - Steam may SIGKILL us soon after SIGTERM
+            try: self.audio.stop()
+            except Exception: pass
+            if not self.running:          # second signal: give up waiting
+                os._exit(1)               # the plugin relights the Vita panel when packets stop
             self.running = False
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(sig, on_signal)
         print("Vita Link %s: renderer=%s host=%s controls=%s pad=%s" % (VERSION, self.renderer_name, a.host, a.controls,
               pad_describe(self.pad)), flush=True)

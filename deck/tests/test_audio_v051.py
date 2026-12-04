@@ -83,4 +83,41 @@ check("packets flowing again -> on, and said so", s4.status == "on" and any("sen
 set_ptr("closed", 0); s4._ptr_t = -1000; s4.tick()
 check("capture not running -> no silent alarm", s4.status == "on")
 check("no vitastream card -> None", va.vita_capture_ptr(root=tempfile.mkdtemp()) is None)
+# v0.5.2: the exit watcher (heartbeat on the state file; survives Steam killing the game's process tree)
+import subprocess, time as _t, json as _json
+wd = tempfile.mkdtemp(); calls = os.path.join(wd, "calls")
+open(os.path.join(wd, "pactl"), "w").write('#!/bin/sh\necho "$@" >> %s\n'
+    'if [ "$1" = list ]; then printf "77\\tmodule-loopback\\tsource=x sink_input_properties=media.name=VitaLinkAudio\\n"; fi\n' % calls)
+os.chmod(os.path.join(wd, "pactl"), 0o755)
+env = dict(os.environ, PATH=wd + ":" + os.environ["PATH"])
+def run_watch(state_obj, age_s, remove_after=None, stale=3):
+    st = os.path.join(wd, "state")
+    if os.path.exists(calls): os.remove(calls)
+    if state_obj is not None:
+        open(st, "w").write(_json.dumps(state_obj))
+        os.utime(st, (_t.time() - age_s, _t.time() - age_s))
+    elif os.path.exists(st): os.remove(st)
+    p = subprocess.Popen(["sh", "-c", va.watcher_script("77", st, stale_s=stale, interval_s=0.2)], env=env)
+    if remove_after is not None:
+        _t.sleep(remove_after); os.remove(st)
+    p.wait(timeout=15)
+    return open(calls).read() if os.path.exists(calls) else "", os.path.exists(st)
+out, left = run_watch({"module": "77", "pid": 1}, age_s=60)
+check("app gone (stale heartbeat) -> watcher unloads our loopback and clears state", "unload-module 77" in out and not left, out)
+out, left = run_watch({"module": "77", "pid": 1}, age_s=0, remove_after=0.5)
+check("clean exit (state removed) -> watcher leaves, unloads nothing", "unload-module" not in out, out)
+out, left = run_watch({"module": "99", "pid": 1}, age_s=60)
+check("newer Vita Link owns the state (other module) -> watcher leaves it alone", "unload-module" not in out and left, out)
+check("watcher does not use a pid (works across Steam's process tree)", "kill -0" not in va.watcher_script("77", "/tmp/x"))
+# heartbeat keeps the state fresh while loaded
+hb = va.AudioRoute(os.path.join(wd, "hb.state"), 30, log=logs.append, poll_s=99); hb._spawn_watcher = lambda mid: None
+fp.sink = "alsa_output.speaker"; hb.tick()
+os.utime(hb.state_path, (1, 1)); hb.tick()
+check("tick refreshes the heartbeat", os.path.getmtime(hb.state_path) > _t.time() - 5)
+hb.stop(); check("stop removes the state file (tells the watcher: clean exit)", not os.path.exists(hb.state_path))
+# a signal arriving while stop() already holds the lock must not deadlock
+r9 = va.AudioRoute(os.path.join(wd, "r9.state"), 30, log=logs.append, poll_s=99); r9._spawn_watcher = lambda mid: None
+r9.tick()
+with r9.lock: r9.stop()
+check("stop is re-entrant (signal during stop)", r9.status == "off")
 print("v0.5.1 audio: %d checks passed" % len(ok))

@@ -6,7 +6,7 @@
 #   quit / SIGTERM / SIGHUP / crash -> unload. Even a hard kill is covered by a tiny watcher process,
 #   and by the state file that the next start cleans up.
 # Uses only `pactl` (PipeWire's pulse layer) as the normal user. No root, nothing system-wide.
-import json, os, subprocess, sys, threading, time
+import json, os, shutil, subprocess, sys, threading, time
 
 MARK = "VitaLinkAudio"           # put in the loopback's stream properties so we can recognise ours
 SOURCE_KEY = "vitastream"        # USB audio from devnoname120's vitastream plugin
@@ -75,17 +75,35 @@ def vita_capture_ptr(key=SOURCE_KEY, root="/proc/asound"):
 
 SILENT_AFTER_S = 6.0     # capture RUNNING but no packets for this long -> "no-data"
 
+HEARTBEAT_STALE_S = 10   # the app touches its state file every poll; older than this = the app is gone
+
+def watcher_script(mid, state_path, stale_s=HEARTBEAT_STALE_S, interval_s=2):
+    """Shell loop that unloads our loopback when Vita Link dies without cleaning up (kill -9, Steam
+    closing the game). It watches the state file's heartbeat, not a pid, so it works across Steam's
+    process tree and pid namespaces: clean exit = state file removed (nothing to do); state file stale =
+    app gone (unload); state file now names another module = a newer Vita Link owns it (leave)."""
+    q = "'" + state_path.replace("'", "'\\''") + "'"
+    return ('st=%s; mid=%s; '
+            'while [ -f "$st" ] && grep -qF \'"module": "%s"\' "$st" 2>/dev/null; do '
+            '  age=$(( $(date +%%s) - $(stat -c %%Y "$st" 2>/dev/null || echo 0) )); '
+            '  if [ "$age" -gt %d ]; then '
+            '    pactl list short modules | grep -q "^$mid[[:space:]]module-loopback.*%s" && pactl unload-module "$mid"; '
+            '    rm -f "$st"; exit 0; '
+            '  fi; '
+            '  sleep %s; '
+            'done') % (q, mid, mid, stale_s, MARK, interval_s)
+
 class AudioRoute:
     def __init__(self, state_path, latency_ms=30, enabled=True, key=SOURCE_KEY, sink=None, log=None, poll_s=2.0, allow_monitor=False):
         self.state_path, self.latency, self.enabled, self.key = state_path, int(latency_ms), enabled, key
         self.sink, self.log, self.poll_s, self.allow_monitor = sink, log or (lambda m: None), poll_s, allow_monitor
-        self.module = None; self.source = None; self.watcher = None
+        self.module = None; self.source = None; self.watcher = None; self.watcher_kind = None
         self.loaded_sink = None      # default sink when the loopback was loaded (v0.5.1)
         self.out_sink = None
         self.proc_root = "/proc/asound"
         self._ptr = None; self._ptr_t = None; self._silent_logged = False
         self.status = "off" if not enabled else "starting"
-        self.lock = threading.Lock(); self._stop = threading.Event(); self.thread = None
+        self.lock = threading.RLock(); self._stop = threading.Event(); self.thread = None
 
     # -- state file (survives crashes)
     def _save(self):
@@ -125,15 +143,34 @@ class AudioRoute:
         self.log("audio: loopback %s loaded from %s (%d ms)" % (mid, source, self.latency))
 
     def _spawn_watcher(self, mid):
-        """Detached helper: if this process dies without cleaning up (even kill -9), unload the module."""
-        script = ('while kill -0 %d 2>/dev/null; do sleep 2; done; '
-                  'pactl list short modules | grep -q "^%s[[:space:]]module-loopback.*%s" && pactl unload-module %s; '
-                  'rm -f "%s"') % (os.getpid(), mid, MARK, mid, self.state_path)
+        """Detached helper: if this process dies without cleaning up (even kill -9), unload the module.
+        v0.5.2: run it as a transient systemd --user unit, outside Steam's process tree - in Game Mode
+        Steam's reaper kills every process the game started (the old watcher too) when it closes the
+        game, which left the Vita's audio playing on the Deck. Falls back to a detached sh."""
+        script = watcher_script(mid, self.state_path)
+        quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.watcher = None
+        if shutil.which("systemd-run"):
+            unit = "vitalink-audio-watch-%d-%s-%d" % (os.getpid(), mid, int(time.time()))
+            try:
+                r = subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit", unit, "sh", "-c", script],
+                                   timeout=5, **quiet)
+                if r.returncode == 0:
+                    self.watcher_kind = "systemd"
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         try:
-            self.watcher = subprocess.Popen(["sh", "-c", script], start_new_session=True,
-                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.watcher = subprocess.Popen(["sh", "-c", script], start_new_session=True, **quiet)
+            self.watcher_kind = "sh"
         except OSError:
-            self.watcher = None
+            self.watcher_kind = None
+
+    def heartbeat(self):
+        """Tell the watcher we are alive (state file mtime)."""
+        if self.module:
+            try: os.utime(self.state_path, None)
+            except OSError: pass
 
     def _unload(self):
         mid, self.module = self.module, None
@@ -180,6 +217,7 @@ class AudioRoute:
                     self._unload()
                 if src and not self.module:
                     self._load(src)
+                self.heartbeat()
                 if not self.sink and no_output(self.out_sink):
                     self.status = "no-output"
                 elif self.module and self.vita_silent():
