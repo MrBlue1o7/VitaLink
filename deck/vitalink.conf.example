@@ -26,6 +26,9 @@ WIFI_SAVER=0
 AUDIO=on
 # Audio buffer in ms. Lower = less delay, too low = crackle. 30 works well.
 AUDIO_LATENCY_MS=30
+# v0.5.3: crunchy sound right after plugging the Vita in: once its audio has flowed steadily this many
+# seconds, the loopback is loaded again (like restarting Vita Link did). 0 = off.
+#AUDIO_SETTLE_S=3
 # 1 = write every command sent to ~/VitaLink/vitalink.log (for troubleshooting)
 VITALINK_LOG=0
 # ---- v0.4 controls over USB (vitastream-vitalink plugin on the Vita) ----

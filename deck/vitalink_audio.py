@@ -75,6 +75,13 @@ def vita_capture_ptr(key=SOURCE_KEY, root="/proc/asound"):
 
 SILENT_AFTER_S = 6.0     # capture RUNNING but no packets for this long -> "no-data"
 
+# Crunchy audio right after plugging the Vita in, clean after restarting Vita Link: the first loopback
+# is linked while the Vita's USB audio is still starting (the plugin retries its start with backoff),
+# so PipeWire's follower sees a burst ("front:2c: follower delay:656 target:384 ... resync") and the
+# loopback's rate adaption settles on a bad estimate. Restarting Vita Link = loading the loopback
+# again on a steady stream. Do that once by ourselves: SETTLE_RELOAD_S after the first packets flow.
+SETTLE_RELOAD_S = 3.0
+
 HEARTBEAT_STALE_S = 10   # the app touches its state file every poll; older than this = the app is gone
 
 def watcher_script(mid, state_path, stale_s=HEARTBEAT_STALE_S, interval_s=2):
@@ -94,7 +101,8 @@ def watcher_script(mid, state_path, stale_s=HEARTBEAT_STALE_S, interval_s=2):
             'done') % (q, mid, mid, stale_s, MARK, interval_s)
 
 class AudioRoute:
-    def __init__(self, state_path, latency_ms=30, enabled=True, key=SOURCE_KEY, sink=None, log=None, poll_s=2.0, allow_monitor=False):
+    def __init__(self, state_path, latency_ms=30, enabled=True, key=SOURCE_KEY, sink=None, log=None, poll_s=2.0, allow_monitor=False,
+                 settle_s=SETTLE_RELOAD_S):
         self.state_path, self.latency, self.enabled, self.key = state_path, int(latency_ms), enabled, key
         self.sink, self.log, self.poll_s, self.allow_monitor = sink, log or (lambda m: None), poll_s, allow_monitor
         self.module = None; self.source = None; self.watcher = None; self.watcher_kind = None
@@ -102,6 +110,10 @@ class AudioRoute:
         self.out_sink = None
         self.proc_root = "/proc/asound"
         self._ptr = None; self._ptr_t = None; self._silent_logged = False
+        self.settle_s = float(settle_s or 0)
+        self.settled = False         # the one settle reload done for this source (reset on unplug)
+        self.flowing_since = None    # monotonic time the Vita's packets were first seen moving
+        self._settle_ptr = None
         self.status = "off" if not enabled else "starting"
         self.lock = threading.RLock(); self._stop = threading.Event(); self.thread = None
 
@@ -215,8 +227,11 @@ class AudioRoute:
                         self._unload()
                 if self.module and src != self.source:
                     self._unload()
+                if not src:
+                    self.settled, self.flowing_since, self._settle_ptr = False, None, None   # unplugged: settle again next time
                 if src and not self.module:
                     self._load(src)
+                self.settle_tick()
                 self.heartbeat()
                 if not self.sink and no_output(self.out_sink):
                     self.status = "no-output"
@@ -226,6 +241,33 @@ class AudioRoute:
                     self.status = "on" if self.module else "waiting"
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
                 self.status = "error"; self.log("audio: %s" % e)
+
+    def settle_tick(self, now=None):
+        """Once per plug-in: when the Vita's packets have been flowing for settle_s, load the loopback
+        again so its rate adaption starts on a steady stream (what restarting Vita Link did by hand)."""
+        if not self.settle_s or self.settled or not self.module:
+            return False
+        now = time.monotonic() if now is None else now
+        cur = vita_capture_ptr(self.key, self.proc_root)
+        if not cur or cur[0] != "RUNNING":
+            self._settle_ptr = None; self.flowing_since = None
+            return False
+        if self._settle_ptr is None:
+            self._settle_ptr = cur[1]
+            return False
+        if cur[1] == self._settle_ptr:
+            return False
+        if self.flowing_since is None:
+            self.flowing_since = now
+        self._settle_ptr = cur[1]
+        if now - self.flowing_since < self.settle_s:
+            return False
+        source = self.source
+        self.settled = True
+        self.log("audio: Vita audio steady for %.0f s: reloading the loopback once (clean start after plug-in)" % self.settle_s)
+        self._unload()
+        self._load(source)
+        return True
 
     def vita_silent(self, now=None):
         """True when the Vita's USB capture has been RUNNING with no new packets for SILENT_AFTER_S."""

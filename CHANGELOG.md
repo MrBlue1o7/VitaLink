@@ -3,6 +3,12 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Fix: crunchy/distorted Vita audio right after plugging the Vita in (clean after restarting Vita
+  Link).** The loopback was linked while the Vita's USB audio was still starting; PipeWire logged the
+  burst as `front:2c: follower delay:656 target:384 ... resync` and the loopback's rate adaption
+  started from a bad estimate. Once the Vita's packets have flowed steadily for `AUDIO_SETTLE_S`
+  (default 3 s), Vita Link now reloads the loopback once per plug-in (a ~50 ms gap), which is what the
+  manual restart did. `AUDIO_SETTLE_S=0` turns it off.
 - **Fix: View+R1 closed Vita Link and "nothing happened" on the Vita.** Vita Link closed its window
   right after launching the Mirror worker, so a worker that failed at once (here: the Vita still ran the
   old 0x0101 plugin) died unseen. Vita Link now checks the Vita's plugin first (bcdDevice 0x0102 needed;

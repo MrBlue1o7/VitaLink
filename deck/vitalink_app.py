@@ -1358,7 +1358,8 @@ class App:
     # ------------------------------------------------------------ v0.5.3 Mirror mode
     def make_audio(self):
         say = self.logger or (lambda m: print(m, flush=True))
-        return AudioRoute(os.path.join(HERE, ".audio-loopback.state"), self.a.audio_latency, enabled=self.a.audio, log=say)
+        return AudioRoute(os.path.join(HERE, ".audio-loopback.state"), self.a.audio_latency, enabled=self.a.audio, log=say,
+                          settle_s=getattr(self.a, "audio_settle", 3.0))
 
     def release_vita(self):
         """Everything this app holds on the Vita, released in the order the plugin needs before
@@ -1549,7 +1550,7 @@ class App:
             self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=False, log=(self.logger or say))
         else:
             self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
-                                    log=(self.logger or say)).start()
+                                    log=(self.logger or say), settle_s=getattr(a, "audio_settle", 3.0)).start()
         atexit.register(lambda: self.audio.stop())   # self.audio is replaced when Mirror stops
         def on_signal(signum, frame):
             # v0.5.2: unload the Vita audio first - Steam may SIGKILL us soon after SIGTERM
@@ -1719,6 +1720,8 @@ def main():
     a.audio = not a.no_audio and a.conf.get("AUDIO", "on").lower() not in ("0", "off", "no", "false")
     num = lambda k, f, d: f(a.conf[k]) if a.conf.get(k) else d
     if a.audio_latency is None: a.audio_latency = num("AUDIO_LATENCY_MS", int, 30)
+    try: a.audio_settle = max(0.0, num("AUDIO_SETTLE_S", float, 3.0))   # 0 = no settle reload after plug-in
+    except ValueError: a.audio_settle = 3.0
     if a.deadzone is None: a.deadzone = num("DEADZONE", float, 0.20 if a.wifi_saver else 0.15)
     a.anti_deadzone = max(0.0, min(0.9, num("ANTI_DEADZONE", float, 0.0)))
     a.stick_outer = max(0.5, min(1.0, num("STICK_OUTER", float, 1.0)))
