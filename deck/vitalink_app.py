@@ -766,6 +766,27 @@ def stick_value(x, y, deadzone, anti_deadzone=0.0, outer=1.0):
     to = lambda v: max(0, min(255, int(round(128 + v * k * 127.5))))
     return (to(fx), to(fy))
 
+def parse_stick_cap(text):
+    """STICK_RANGE_CAP=lo-hi (e.g. 2-253) -> (lo, hi), or None when off/empty/invalid.
+    Clamps every sent stick byte into lo..hi (test for games that treat the extreme 0/255 oddly)."""
+    t = (text or "").strip().lower()
+    if t in ("", "0", "off", "no", "false"):
+        return None
+    try:
+        lo, hi = (int(v) for v in t.replace(" ", "").split("-"))
+    except ValueError:
+        return None
+    if not (0 <= lo < 128 < hi <= 255):
+        return None
+    return (lo, hi)
+
+def cap_stick(v, cap):
+    """Clamp a sent (x, y) into the STICK_RANGE_CAP range; None (deadzone) and cap None pass through."""
+    if not v or not cap:
+        return v
+    lo, hi = cap
+    return (max(lo, min(hi, v[0])), max(lo, min(hi, v[1])))
+
 # ----------------------------------------------------------------------------- vita screen
 def vita_command(host, port, line, timeout=1.5):
     """One vitacompanion command on its own short TCP connection (the server serves one request per
@@ -920,9 +941,9 @@ class App:
             if self.mapper: self.mapper.text.close()
             self.mapper = None
             self.prev_pad = {b: True for b in list(PAD_NAMES.values()) if not isinstance(b, str)}  # no stray presses
-        ctx = {"get_pad": lambda: self.pad, "stick_value": lambda x, y: stick_value(x, y, self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer),
+        ctx = {"get_pad": lambda: self.pad, "stick_value": lambda x, y: cap_stick(stick_value(x, y, self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer), getattr(self.a, "stick_cap", None)),
                "save": save, "close": close, "read_axis": lambda pad, ax: read_axis(pad, ax, self.pad_wraps(), self.axis_reader),
-               "stick_params": lambda: (self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer), "video_tex": lambda: self.tex if self.have_frame else None,
+               "stick_params": lambda: (self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer), "stick_cap": lambda: getattr(self.a, "stick_cap", None), "video_tex": lambda: self.tex if self.have_frame else None,
                "fallback_draw": draw_text, "quit": lambda: setattr(self, "running", False)}
         self.mapper = vitalink_mapper.Mapper(self.ren, ed, ctx)
         self.sel_combo = True
@@ -1231,6 +1252,10 @@ class App:
             d["touch:%s-touch %d" % (panel, i)] = pos
         if self.mouse_front: d["touch:front-touch 3"] = self.mouse_front
         d.update(touch_map)  # mapped rear zones / front taps win over fingers on the same slot
+        cap = getattr(self.a, "stick_cap", None)
+        if cap:   # STICK_RANGE_CAP: every sent stick, whatever produced it
+            for k in [k for k in d if k.startswith("stick:")]:
+                d[k] = cap_stick(d[k], cap)
         self.trace_input(now, d)
         return d
 
@@ -1254,8 +1279,10 @@ class App:
         touch = sorted(k[6:] for k in d if k.startswith("touch:"))
         fmt = lambda v: "%d,%d" % v if v else "--"
         raw = self.last_raw
-        line = "SENT L %s R %s  BTN %s%s  RAW LY %d" % (fmt(st.left), fmt(st.right), " ".join(names) or "-",
-                                                        ("  TOUCH " + " ".join(touch)) if touch else "", raw[1])
+        cap = getattr(self.a, "stick_cap", None)
+        line = "SENT L %s R %s  BTN %s%s  RAW LY %d%s" % (fmt(st.left), fmt(st.right), " ".join(names) or "-",
+                                                        ("  TOUCH " + " ".join(touch)) if touch else "", raw[1],
+                                                        ("  CAP %d-%d" % cap) if cap else "")
         self.input_line = line
         if self.trace is not None:
             sig = (st.left, st.right, st.buttons, tuple(touch), raw)
@@ -1517,6 +1544,9 @@ def main():
     if a.deadzone is None: a.deadzone = num("DEADZONE", float, 0.20 if a.wifi_saver else 0.15)
     a.anti_deadzone = max(0.0, min(0.9, num("ANTI_DEADZONE", float, 0.0)))
     a.stick_outer = max(0.5, min(1.0, num("STICK_OUTER", float, 1.0)))
+    a.stick_cap = parse_stick_cap(a.conf.get("STICK_RANGE_CAP", ""))
+    if a.conf.get("STICK_RANGE_CAP", "").strip() and a.stick_cap is None and a.conf["STICK_RANGE_CAP"].strip().lower() not in ("0", "off", "no", "false"):
+        print("vitalink.conf: STICK_RANGE_CAP=%s is not lo-hi (e.g. 2-253), ignoring" % a.conf["STICK_RANGE_CAP"], flush=True)
     a.mouse_gain = num("MOUSE_GAIN", float, 0.08)
     a.touchscreen = (a.touchscreen or a.conf.get("TOUCHSCREEN", "front")).strip().lower()
     if a.touchscreen not in ("front", "rear"): a.touchscreen = "front"

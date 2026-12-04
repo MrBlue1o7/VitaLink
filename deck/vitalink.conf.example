@@ -70,6 +70,9 @@ MOUSE=touch
 # stick start moving at that fraction, for games whose own deadzone is large (the two add up otherwise).
 # STICK_OUTER (0.5-1.0, default 1.0): how far the Deck stick must go for a full Vita push.
 #ANTI_DEADZONE=0.0
+# STICK_RANGE_CAP=lo-hi clamps every stick value sent to the Vita (0..255, 128 = centre), e.g. 2-253 so
+# full down is 253 instead of 255. Off by default. A test for games that seem to ignore the extreme value.
+#STICK_RANGE_CAP=2-253
 #STICK_OUTER=1.0
 # 1 = write every change of what is sent to the Vita (raw Deck sticks, sent sticks, buttons, touch) to
 # vitalink-input-trace.log, for "this input does not work in game X" reports. The overlay (View+Y) always

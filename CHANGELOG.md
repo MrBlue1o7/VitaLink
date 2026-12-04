@@ -3,6 +3,9 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- `STICK_RANGE_CAP=lo-hi` (off by default), e.g. `2-253`: clamps every stick value sent to the Vita, so
+  full down is 253 instead of 255. A test for LBP's layer-down; shown as `CAP 2-253` on the overlay's SENT
+  line and as "range cap" in the mapper's stick inspector.
 - **Vita plugin (vita-plugin 1634aa1): USB audio no longer stays silent.** The plugin started audio inside
   the USB "set alternate setting" callback; when the previous session was still stopping, the wait there
   failed (0x80027101) and was never retried, so the Deck listened to an endpoint that sent nothing (the

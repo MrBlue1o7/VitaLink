@@ -627,7 +627,9 @@ class Mapper:
         self.text.draw(tx, ty, ("X %d" % val[0]) if val else "centre", 15, COL["ok"]); ty += 20
         self.text.draw(tx, ty, ("Y %d" % val[1]) if val else "(deadzone)", 15, COL["ok"]); ty += 24
         y += 2 * R + 14
-        self.text.draw(x, y, "deadzone %.2f   full push at %.0f%%%s" % (dz, outer * 100, ("   anti-deadzone %.2f" % anti) if anti else ""), 13, COL["dim"]); y += 18
+        cap = self.ctx.get("stick_cap", lambda: None)()
+        self.text.draw(x, y, "deadzone %.2f   full push at %.0f%%%s%s" % (dz, outer * 100, ("   anti-deadzone %.2f" % anti) if anti else "",
+                                                                     ("   range cap %d-%d" % cap) if cap else ""), 13, COL["dim"]); y += 18
         self.text.draw(x, y, "0 = up/left, 128 = centre, 255 = down/right", 12, COL["dim"]); y += 18
         return y
 

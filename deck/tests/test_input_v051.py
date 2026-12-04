@@ -152,5 +152,23 @@ check("View cancels", M.capture is None)
 M.focus = "triangle"; frame(3.0); frame(3.1, ["A"]); frame(3.2)
 for t in (3.3, 3.8, 4.4): frame(t, ["B"])
 check("hold B binds B", ed.profile.bindings["triangle"] == ["B"] and M.capture is None, ed.profile.bindings["triangle"])
+# STICK_RANGE_CAP (off by default): clamps every sent stick byte, shown on the SENT line
+check("cap parse 2-253", app.parse_stick_cap("2-253") == (2, 253))
+check("cap off/empty/invalid -> None", all(app.parse_stick_cap(t) is None for t in ("", "off", "0", "abc", "200-100", "130-200", "0-128")))
+check("cap_stick clamps both ends, passes deadzone", app.cap_stick((0, 255), (2, 253)) == (2, 253) and app.cap_stick(None, (2, 253)) is None)
+IDS["path"] = b"/dev/input/event12"
+C0 = make_app(); AX.clear(); AX[LY] = 32767
+check("no cap by default: full down 255", C0.build_desired(5.0).get("stick:left-stick") == (128, 255))
+C = make_app(stick_cap=(2, 253)); AX.clear(); AX[LY] = 32767
+check("cap: full down -> 253", C.build_desired(5.1).get("stick:left-stick") == (128, 253))
+AX[LY] = -32768
+check("cap: full up -> 2", C.build_desired(5.2).get("stick:left-stick") == (128, 2))
+check("cap shown on the SENT line", "CAP 2-253" in C.input_line, C.input_line)
+AX[LY] = 0; AX[LX] = -32768
+check("cap: full left -> 2 (X too)", C.build_desired(5.3).get("stick:left-stick") == (2, 128))
+AX.clear(); AX[LY] = 16000
+mid = C.build_desired(5.4).get("stick:left-stick")
+check("cap leaves mid values alone", mid == C0.build_desired(5.4).get("stick:left-stick"), (mid,))
+AX.clear()
 M.text.close(); sdl2.SDL_Quit()
 print("v0.5.1 input: %d checks passed" % len(ok))
