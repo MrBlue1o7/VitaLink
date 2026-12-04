@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""v0.5.1: Steam Deck full-down stick wrap (LBP 'down'), input trace, mapper inspect mode.
+Headless: SDL_VIDEODRIVER=dummy python3 tests/test_input_v051.py (from deck/)."""
+import argparse, os, sys, tempfile
+sys.path.insert(0, os.getcwd()); sys.path.insert(0, os.path.join(os.getcwd(), "vendor"))
+import warnings; warnings.filterwarnings("ignore")
+import sdl2
+import vitalink_app as app
+import vitalink_mapping as vm
+import vitalink_usbinput as usbin
+
+ok = []
+def check(name, cond, info=""):
+    if not cond:
+        print("FAIL", name, info); sys.exit(1)
+    ok.append(name)
+
+LY, RY, LX = sdl2.SDL_CONTROLLER_AXIS_LEFTY, sdl2.SDL_CONTROLLER_AXIS_RIGHTY, sdl2.SDL_CONTROLLER_AXIS_LEFTX
+
+# ---------------------------------------------------------------- 1. the wrap itself
+# SDL's HIDAPI Steam Deck driver passes -raw (int16) to a Sint16: raw -32768 (full down) -> -32768.
+def sdl_deck_y(raw):
+    v = (-raw) & 0xFFFF
+    return v - 0x10000 if v >= 0x8000 else v
+check("model: raw full down wraps to SDL -32768 (= full up)", sdl_deck_y(-32768) == -32768)
+check("model: raw full up is fine", sdl_deck_y(32767) == -32767)
+check("model: -32768 only ever comes from the wrap", all(sdl_deck_y(r) != -32768 for r in range(-32767, 32768, 7)))
+check("unwrap -32768 -> 32767", app.deck_y_unwrap(-32768) == 32767)
+check("unwrap leaves everything else", all(app.deck_y_unwrap(v) == v for v in (-32767, -1, 0, 1, 32767, -20000)))
+sv = lambda x, y: app.stick_value(x, y, 0.15)
+check("before the fix: wrapped full down reached the Vita as full UP", sv(0, -32768) == (128, 0))
+check("after the fix: full down -> Vita Y 255", sv(0, app.deck_y_unwrap(sdl_deck_y(-32768))) == (128, 255))
+# every raw position on the down half now maps to Y >= 128, monotonic
+prev = 128; mono = True
+for raw in range(0, -32769, -64):
+    v = sv(0, app.deck_y_unwrap(sdl_deck_y(raw)))
+    y = v[1] if v else 128
+    if y < prev: mono = False
+    prev = y
+check("down sweep is monotonic all the way to 255", mono and prev == 255, prev)
+
+# ---------------------------------------------------------------- 2. the app's real path
+BTN, AX = {}, {}
+sdl2.SDL_GameControllerGetButton = lambda pad, b: 1 if BTN.get(b) else 0
+sdl2.SDL_GameControllerGetAxis = lambda pad, a: AX.get(a, 0)
+IDS = {"v": (0x28DE, 0x1205), "name": b"Steam Deck Controller"}
+sdl2.SDL_GameControllerGetVendor = lambda pad: IDS["v"][0]
+sdl2.SDL_GameControllerGetProduct = lambda pad: IDS["v"][1]
+sdl2.SDL_GameControllerName = lambda pad: IDS["name"]
+trace_path = os.path.join(tempfile.mkdtemp(), "trace.log")
+def make_app(**kw):
+    a = argparse.Namespace(conf={"MAPPING": "off"}, profile=None, mapping=None, log=False, log_file="/dev/null", host="127.0.0.1",
+                           port=1, dry_run=True, stick_hz=30, stick_step=2, controls="wifi", vita_screen="on", smooth=False,
+                           fullscreen=False, deadzone=0.15, anti_deadzone=0.0, stick_outer=1.0, mouse_gain=0.08,
+                           touchscreen="front", mouse="touch", wifi_saver=False, capture=(960, 544), fps=60, audio=False)
+    for k, v in kw.items(): setattr(a, k, v)
+    x = app.App(a); x.pad = object(); return x
+A = make_app(trace_input=True, trace_file=trace_path)
+AX[LY] = -32768
+check("Deck pad: wrapped full down -> Vita left stick DOWN", A.build_desired(1.0).get("stick:left-stick") == (128, 255), A.build_desired(1.0))
+AX[LY] = -32767
+check("Deck pad: full up still up", A.build_desired(1.1).get("stick:left-stick") == (128, 0))
+AX.clear(); AX[RY] = -32768
+check("Deck pad: right stick full down too", A.build_desired(1.2).get("stick:right-stick") == (128, 255))
+AX.clear(); AX[LX] = -32768
+check("X axes are not touched (full left stays left)", A.build_desired(1.3).get("stick:left-stick") == (0, 128))
+# another pad (Steam's virtual gamepad, an Xbox pad): -32768 is a real full up
+IDS["v"] = (0x045E, 0x028E); IDS["name"] = b"Xbox 360 Controller"
+B = make_app(); AX.clear(); AX[LY] = -32768
+check("other pads: -32768 stays full up", B.build_desired(2.0).get("stick:left-stick") == (128, 0))
+IDS["v"] = (0x28DE, 0x1205); IDS["name"] = b"Steam Deck Controller"
+# no hotkey or mapping eats stick down, even with View held
+AX.clear(); AX[LY] = -32768; BTN[sdl2.SDL_CONTROLLER_BUTTON_BACK] = 1
+check("View held: stick down still reaches the Vita", A.build_desired(3.0).get("stick:left-stick") == (128, 255))
+BTN.clear(); A.build_desired(3.1)
+# trace + overlay line
+AX.clear(); AX[LY] = -32768; BTN[sdl2.SDL_CONTROLLER_BUTTON_A] = 1
+A.build_desired(4.0)
+check("overlay line shows what is sent", A.input_line.startswith("SENT L 128,255") and "cross" in A.input_line, A.input_line)
+AX.clear(); BTN.clear(); A.build_desired(4.1); A.build_desired(4.2)
+A.trace.f.flush()
+lines = [l for l in open(trace_path) if "raw L" in l]
+check("trace logs each change once", len(lines) >= 2 and "sent L 128,255" in lines[-2] and "btn cross" in lines[-2], lines[-3:])
+check("trace does not repeat an unchanged state", sum(1 for l in lines if "sent L --      R --      | btn - | touch -" in l) == 1, lines)
+
+# ---------------------------------------------------------------- 3. mapper: inspect, not bind
+import vitalink_mapper as mp
+sdl2.SDL_Init(sdl2.SDL_INIT_VIDEO)
+win = sdl2.SDL_CreateWindow(b"t", 0, 0, mp.W, mp.H, sdl2.SDL_WINDOW_HIDDEN)
+ren = sdl2.SDL_CreateRenderer(win, -1, sdl2.SDL_RENDERER_SOFTWARE)
+ed = vm.Editor(app.profile_for_editing({}))
+ctx = {"get_pad": lambda: None, "stick_value": lambda x, y: app.stick_value(x, y, 0.15), "save": lambda p: "/tmp/t.json",
+       "close": lambda: None, "video_tex": lambda: None, "fallback_draw": app.draw_text, "quit": lambda: None,
+       "stick_params": lambda: (0.15, 0.0, 1.0)}
+M = mp.Mapper(ren, ed, ctx)
+def frame(t, on=(), sticks=None, back=False):
+    M.fake_pad = {"on": list(on), "sticks": sticks or {}, "back": back}; M.tick(t); M.render(t)
+frame(0.0)
+sx, sy = mp.FRONT_ITEMS["left_stick"]["c"]
+M.click(sx, sy)
+check("tap on the left stick selects it", M.focus == "left_stick")
+check("tap does not start binding", M.capture is None)
+for i, (x, y) in enumerate(((0, 1), (0, -1), (1, 0), (-1, 0), (0.7, 0.7))):
+    frame(0.1 + i * 0.2, sticks={"LEFT_STICK": (x, y)})
+check("pushing the inspected stick never moves the selection", M.focus == "left_stick" and M.capture is None)
+frame(1.5, sticks={"RIGHT_STICK": (0, 1)})
+check("the other stick does not navigate either", M.focus == "left_stick")
+raw = mp.PadSnapshot(fake={"sticks": {"LEFT_STICK": (0.0, 1.0)}})
+rx, ry, val = M.stick_readout(raw, "LEFT_STICK")
+check("inspector shows raw and sent values", (rx, ry) == (0, 32767) and val == (128, 255), (rx, ry, val))
+rx, ry, val = M.stick_readout(mp.PadSnapshot(fake={"sticks": {"LEFT_STICK": (0.0, 0.1)}}), "LEFT_STICK")
+check("inside the deadzone nothing is sent", val is None)
+frame(1.6); frame(1.7, ["DPAD_RIGHT"])
+check("D-pad moves the selection", M.focus != "left_stick")
+M.focus = "left_stick"; frame(2.0)
+# explicit A starts binding, B tap cancels
+frame(2.1, ["A"]); check("A starts binding", M.capture and M.capture["target"] == "left_stick")
+frame(2.2); frame(2.3, ["B"]); frame(2.4)
+check("B tap cancels", M.capture is None and ed.profile.bindings["left_stick"] == ["LEFT_STICK"])
+# the panel's Bind button (touch)
+bx1, by1, bx2, by2 = mp.BIND_BUTTON
+frame(2.5); M.click((bx1 + bx2) // 2, (by1 + by2) // 2)
+check("Bind button starts binding the selected input", M.capture and M.capture["target"] == "left_stick")
+frame(2.6); frame(2.7, back=True); frame(2.8)
+check("View cancels", M.capture is None)
+# a button target: hold B 1 s binds Deck B itself
+M.focus = "triangle"; frame(3.0); frame(3.1, ["A"]); frame(3.2)
+for t in (3.3, 3.8, 4.4): frame(t, ["B"])
+check("hold B binds B", ed.profile.bindings["triangle"] == ["B"] and M.capture is None, ed.profile.bindings["triangle"])
+M.text.close(); sdl2.SDL_Quit()
+print("v0.5.1 input: %d checks passed" % len(ok))

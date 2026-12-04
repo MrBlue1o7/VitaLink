@@ -26,13 +26,16 @@ def main(out):
     ed = vm.Editor(prof)
     ctx = {"get_pad": lambda: None, "stick_value": lambda x, y: app.stick_value(x, y, 0.15),
            "save": lambda p: "/tmp/x.json", "close": lambda: None, "video_tex": lambda: None,
-           "fallback_draw": app.draw_text, "quit": lambda: None}
+           "fallback_draw": app.draw_text, "quit": lambda: None, "stick_params": lambda: (0.15, 0.0, 1.0)}
     m = mp.Mapper(ren, ed, ctx)
     m.fake_pad = {"on": [], "sticks": {}}
     m.focus = "cross"; shoot(m, os.path.join(out, "mapper-front.png"))
     # live: pressing A and pushing the left stick down; focus on the left stick
     m.fake_pad = {"on": ["A"], "sticks": {"LEFT_STICK": (0.0, 1.0)}}
     m.focus = "left_stick"; shoot(m, os.path.join(out, "mapper-live.png"))
+    # inspect mode: stick part way, deadzone ring, raw and sent values
+    m.fake_pad = {"on": [], "sticks": {"LEFT_STICK": (0.35, 0.55)}}
+    shoot(m, os.path.join(out, "mapper-inspect.png"))
     m.fake_pad = {"on": [], "sticks": {}}
     ed.clear("triangle"); ed.clear("rear_ll")
     m.view = "rear"; m.focus = "rear_ll"; shoot(m, os.path.join(out, "mapper-rear-unmapped.png"))

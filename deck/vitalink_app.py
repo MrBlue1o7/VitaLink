@@ -689,6 +689,34 @@ def mouse_to_stick(dx, dy, gain):
     to = lambda v: max(0, min(255, int(round(128 + v * 127.5))))
     return (to(fx), to(fy))
 
+# v0.5: SDL 2.x's HIDAPI Steam Deck driver reports the stick Y axes as -raw (SDL_hidapi_steamdeck.c:
+# "-pInReport->payload.deckState.sLeftStickY"). The raw value is a signed 16-bit number, so a stick
+# pushed all the way DOWN (raw -32768) becomes +32768, which does not fit in SDL's Sint16 and wraps
+# to -32768: full UP. Up is unaffected (raw +32767 -> -32767), so -32768 on a Deck Y axis can only
+# mean "full down". This is why a hard flick down (LBP layer change) could reach the Vita as UP.
+STEAM_DECK_PADS = {(0x28DE, 0x1205)}   # Valve, Steam Deck built-in controller (HIDAPI driver)
+
+def deck_y_unwrap(value):
+    """A Steam Deck stick Y value from SDL -> the value it should have been (-32768 = wrapped full down)."""
+    return 32767 if value == -32768 else value
+
+def pad_wraps_y(pad):
+    """True for the Deck's own controller as SDL's HIDAPI driver sees it (not Steam's virtual gamepad)."""
+    if not pad: return False
+    try:
+        ids = (sdl2.SDL_GameControllerGetVendor(pad), sdl2.SDL_GameControllerGetProduct(pad))
+        if ids in STEAM_DECK_PADS: return True
+        name = sdl2.SDL_GameControllerName(pad)
+        return bool(name) and name.decode(errors="replace") == "Steam Deck Controller"
+    except Exception:
+        return False
+
+Y_AXES = (sdl2.SDL_CONTROLLER_AXIS_LEFTY, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)
+
+def read_axis(pad, axis, wraps):
+    v = sdl2.SDL_GameControllerGetAxis(pad, axis)
+    return deck_y_unwrap(v) if wraps and axis in Y_AXES else v
+
 def stick_value(x, y, deadzone, anti_deadzone=0.0, outer=1.0):
     """SDL axes (-32768..32767) -> Vita (0..255, 128 centre) or None inside the deadzone.
 
@@ -817,6 +845,13 @@ class App:
         self.test_events = []
         self.trackpad = {}
         self.doctor = None   # Select + D-pad Right / F7: the doctor's short report, or None
+        self._wrap_key, self._wrap_val = None, False
+        self.last_raw = (0, 0, 0, 0)
+        self.input_line = ""
+        trace_path = getattr(a, "trace_file", None) or os.path.join(HERE, "vitalink-input-trace.log")
+        self.trace = FileLog(trace_path) if getattr(a, "trace_input", False) else None
+        self.trace_last = None
+        if self.trace: print("input trace: %s" % trace_path, flush=True)
 
     # -- mapping (v0.5)
     def apply_profile(self, prof, log=True):
@@ -855,7 +890,8 @@ class App:
             self.mapper = None
             self.prev_pad = {b: True for b in list(PAD_NAMES.values()) if not isinstance(b, str)}  # no stray presses
         ctx = {"get_pad": lambda: self.pad, "stick_value": lambda x, y: stick_value(x, y, self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer),
-               "save": save, "close": close, "video_tex": lambda: self.tex if self.have_frame else None,
+               "save": save, "close": close, "read_axis": lambda pad, ax: read_axis(pad, ax, self.pad_wraps()),
+               "stick_params": lambda: (self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer), "video_tex": lambda: self.tex if self.have_frame else None,
                "fallback_draw": draw_text, "quit": lambda: setattr(self, "running", False)}
         self.mapper = vitalink_mapper.Mapper(self.ren, ed, ctx)
         self.sel_combo = True
@@ -1093,7 +1129,8 @@ class App:
         touch_map = {}
         if self.pad:
             gb = lambda b: sdl2.SDL_GameControllerGetButton(self.pad, b) == 1
-            ga = lambda ax: sdl2.SDL_GameControllerGetAxis(self.pad, ax)
+            wraps = self.pad_wraps()
+            ga = lambda ax: read_axis(self.pad, ax, wraps)
             sel = gb(sdl2.SDL_CONTROLLER_BUTTON_BACK)
             edge = lambda b: gb(b) and not self.prev_pad.get(b)
             combo_btns = (sdl2.SDL_CONTROLLER_BUTTON_X, sdl2.SDL_CONTROLLER_BUTTON_Y, sdl2.SDL_CONTROLLER_BUTTON_A, sdl2.SDL_CONTROLLER_BUTTON_B, sdl2.SDL_CONTROLLER_BUTTON_START)
@@ -1137,6 +1174,8 @@ class App:
                 self.prev_pad[b] = gb(b)
             axes = {"LEFT_STICK": (sdl2.SDL_CONTROLLER_AXIS_LEFTX, sdl2.SDL_CONTROLLER_AXIS_LEFTY),
                     "RIGHT_STICK": (sdl2.SDL_CONTROLLER_AXIS_RIGHTX, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)}
+            self.last_raw = (ga(sdl2.SDL_CONTROLLER_AXIS_LEFTX), ga(sdl2.SDL_CONTROLLER_AXIS_LEFTY),
+                             ga(sdl2.SDL_CONTROLLER_AXIS_RIGHTX), ga(sdl2.SDL_CONTROLLER_AXIS_RIGHTY))
             for stick in ("left-stick", "right-stick"):
                 src = self.stick_src.get(stick)
                 if src not in axes: continue
@@ -1161,7 +1200,35 @@ class App:
             d["touch:%s-touch %d" % (panel, i)] = pos
         if self.mouse_front: d["touch:front-touch 3"] = self.mouse_front
         d.update(touch_map)  # mapped rear zones / front taps win over fingers on the same slot
+        self.trace_input(now, d)
         return d
+
+    def pad_wraps(self):
+        """Cached pad_wraps_y() for the open pad."""
+        key = id(self.pad) if self.pad else None
+        if key != self._wrap_key:
+            self._wrap_key, self._wrap_val = key, pad_wraps_y(self.pad)
+            if self.logger and self.pad: self.logger("pad stick Y unwrap %s" % ("on (Steam Deck HIDAPI)" if self._wrap_val else "off"))
+        return self._wrap_val
+
+    def trace_input(self, now, d):
+        """v0.5: what is sent to the Vita, in words: overlay line + TRACE_INPUT=1 log (vitalink-input-trace.log)."""
+        st = usbin.state_from_desired(d)
+        names, seen = [], set()
+        for n, bit in sorted(usbin.BUTTONS.items(), key=lambda kv: kv[1]):
+            if st.buttons & bit and bit not in seen: names.append(n); seen.add(bit)
+        touch = sorted(k[6:] for k in d if k.startswith("touch:"))
+        fmt = lambda v: "%d,%d" % v if v else "--"
+        raw = self.last_raw
+        line = "SENT L %s R %s  BTN %s%s  RAW LY %d" % (fmt(st.left), fmt(st.right), " ".join(names) or "-",
+                                                        ("  TOUCH " + " ".join(touch)) if touch else "", raw[1])
+        self.input_line = line
+        if self.trace is not None:
+            sig = (st.left, st.right, st.buttons, tuple(touch), raw)
+            if sig != self.trace_last:
+                self.trace_last = sig
+                self.trace("raw L %6d %6d R %6d %6d | sent L %-7s R %-7s | btn %s | touch %s" % (
+                    raw[0], raw[1], raw[2], raw[3], fmt(st.left), fmt(st.right), " ".join(names) or "-", " ".join(touch) or "-"))
 
     # -- drawing
     def draw_overlay(self, now):
@@ -1183,10 +1250,12 @@ class App:
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
                  self.screen.hud(),
+                 self.input_line[:64] or "SENT --",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F3 F4 F11 ESC)"]
         au = getattr(self, "audio", None)
         if au: lines.append({"on": "AUDIO ON  %d MS" % au.latency, "waiting": "AUDIO WAITING FOR VITA USB AUDIO",
-                             "off": "AUDIO OFF", "error": "AUDIO ERROR - SEE LOG", "starting": "AUDIO STARTING"}.get(au.status, au.status.upper()))
+                             "off": "AUDIO OFF", "error": "AUDIO ERROR - SEE LOG", "starting": "AUDIO STARTING",
+                             "no-output": "AUDIO: DECK HAS NO OUTPUT (DUMMY) - REBOOT DECK OR RESTART PIPEWIRE"}.get(au.status, au.status.upper()))
         if self.a.log: lines.append("LOGGING TO VITALINK.LOG")
         if self.map_problems: lines.append(("CONF: " + self.map_problems[0])[:60])
         s = 3; lh = 8 * s
@@ -1370,6 +1439,7 @@ def main():
     ap.add_argument("--verbose", action="store_true", help="print every command line sent, with round-trip ms")
     ap.add_argument("--dry-run", action="store_true", help="print commands instead of sending them")
     ap.add_argument("--size", default="960x544", help="window size when not fullscreen, e.g. 1280x800")
+    ap.add_argument("--trace-input", action="store_true", help="log every change of what is sent to the Vita (raw Deck sticks, sent sticks, buttons, touch) to vitalink-input-trace.log")
     ap.add_argument("--quit-after", type=float, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--dump", help=argparse.SUPPRESS)
     ap.add_argument("--test-keys", default="", help=argparse.SUPPRESS)  # e.g. "1.0:down:DOWN,1.1:up:DOWN"
@@ -1396,6 +1466,7 @@ def main():
     yes = lambda k: a.conf.get(k, "").lower() in ("1", "yes", "true", "on")
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")
+    a.trace_input = a.trace_input or yes("TRACE_INPUT") or os.environ.get("VITALINK_TRACE_INPUT", "") in ("1", "yes", "on")
     a.vita_screen = (a.vita_screen or a.conf.get("VITA_SCREEN", "auto")).strip().lower()
     if a.vita_screen not in ("auto", "on", "off"):
         print("vitalink.conf: VITA_SCREEN=%s is not auto/on/off, using auto" % a.vita_screen, flush=True); a.vita_screen = "auto"

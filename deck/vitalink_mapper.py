@@ -17,6 +17,8 @@ W, H = 1280, 800
 CAPTURE_S = 5.0
 TRIGGER_THRESHOLD = 16000
 STICK_CAPTURE = 0.6       # a stick must be pushed past 60% to be captured
+B_HOLD_BIND = 1.0         # while binding: tap B = cancel, hold B this long = bind Deck B itself
+BIND_BUTTON = (930, 590, 1250, 630)   # the panel's "Bind" button (touch / mouse)
 COL = {
     "bg": (16, 18, 24), "body": (44, 48, 58), "body_edge": (90, 96, 112), "screen": (8, 10, 14),
     "ctrl": (70, 76, 92), "ctrl_edge": (140, 148, 168), "text": (235, 238, 245), "dim": (150, 156, 172),
@@ -166,14 +168,17 @@ PAD_BUTTONS = {  # Deck source -> SDL controller button
 class PadSnapshot:
     """Raw Deck state for one frame: which sources are 'on', and stick vectors (-1..1)."""
 
-    def __init__(self, pad=None, fake=None):
+    def __init__(self, pad=None, fake=None, read_axis=None):
         self.on, self.sticks, self.back = set(), {"LEFT_STICK": (0.0, 0.0), "RIGHT_STICK": (0.0, 0.0)}, False
         if fake is not None:
             self.on = set(fake.get("on", ())); self.sticks.update(fake.get("sticks", {})); self.back = fake.get("back", False)
+            self.raw = {k: (int(round(x * 32767)), int(round(y * 32767))) for k, (x, y) in self.sticks.items()}
             return
+        self.raw = {"LEFT_STICK": (0, 0), "RIGHT_STICK": (0, 0)}
         if not pad: return
         gb = lambda b: sdl2.SDL_GameControllerGetButton(pad, b) == 1
-        ga = lambda a: sdl2.SDL_GameControllerGetAxis(pad, a)
+        # the app's reader fixes the Deck's wrapped full-down Y (see deck_y_unwrap in vitalink_app.py)
+        ga = (lambda a: read_axis(pad, a)) if read_axis else (lambda a: sdl2.SDL_GameControllerGetAxis(pad, a))
         for name, b in PAD_BUTTONS.items():
             if gb(b): self.on.add(name)
         if ga(sdl2.SDL_CONTROLLER_AXIS_TRIGGERLEFT) > TRIGGER_THRESHOLD: self.on.add("LT")
@@ -181,7 +186,9 @@ class PadSnapshot:
         self.back = gb(sdl2.SDL_CONTROLLER_BUTTON_BACK)
         for name, ax, ay in (("LEFT_STICK", sdl2.SDL_CONTROLLER_AXIS_LEFTX, sdl2.SDL_CONTROLLER_AXIS_LEFTY),
                              ("RIGHT_STICK", sdl2.SDL_CONTROLLER_AXIS_RIGHTX, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)):
-            self.sticks[name] = (ga(ax) / 32767.0, ga(ay) / 32767.0)
+            rx, ry = ga(ax), ga(ay)
+            self.raw[name] = (rx, ry)
+            self.sticks[name] = (max(-1.0, rx / 32767.0), max(-1.0, ry / 32767.0))
 
     def stick_mag(self, name):
         x, y = self.sticks[name]; return math.hypot(x, y)
@@ -223,7 +230,7 @@ class Mapper:
         return self.profile.options.get("touchscreen", "front")
 
     def snapshot(self):
-        return PadSnapshot(fake=self.fake_pad) if self.fake_pad is not None else PadSnapshot(self.ctx["get_pad"]())
+        return PadSnapshot(fake=self.fake_pad) if self.fake_pad is not None else PadSnapshot(self.ctx["get_pad"](), read_axis=self.ctx.get("read_axis"))
 
     def live_targets(self, snap):
         """Vita inputs the current Deck state would drive right now (live visualizer)."""
@@ -243,7 +250,7 @@ class Mapper:
         if v is None: return
         if v["locked"]:
             self.say(v["locked"], 4); return
-        self.capture = {"target": tid, "until": self.now + CAPTURE_S, "armed": False}
+        self.capture = {"target": tid, "until": self.now + CAPTURE_S, "armed": False, "b_down": None}
 
     def finish_capture(self, src):
         tid = self.capture["target"]; self.capture = None
@@ -332,9 +339,12 @@ class Mapper:
             self.click(int(e.tfinger.x * W), int(e.tfinger.y * H))
 
     def click(self, x, y):
+        """Tap/click = select and inspect. Binding starts only from A / Enter or the panel's Bind button."""
+        bx1, by1, bx2, by2 = BIND_BUTTON
+        if bx1 <= x <= bx2 and by1 <= y <= by2: self.activate(self.focus); return
         k = self.hit(x, y)
         if k == "__flip__": self.flip_view()
-        elif k: self.focus = k; self.activate(k)
+        elif k: self.focus = k
 
     def tick(self, now):
         """Poll the pad (edges), run capture, navigation and the escape combo."""
@@ -349,20 +359,28 @@ class Mapper:
             self.exit_hold_t = None
         if self.capture:
             c = self.capture
+            b_held = "B" in snap.on
+            if b_held and c.get("b_down") is None and "B" not in self.prev_on: c["b_down"] = now
+            want_stick = vm.vita_input(c["target"])["kind"] == "stick"
             if snap.back and not self.prev_back:
                 self.capture = None; self.say("Cancelled")
+            elif c.get("b_down") is not None and not b_held:
+                # B tapped (let go before the hold time): cancel
+                self.capture = None; self.say("Cancelled")
+            elif c.get("b_down") is not None and now - c["b_down"] >= B_HOLD_BIND:
+                if want_stick or not c["armed"]: self.capture = None; self.say("Cancelled")
+                else: self.finish_capture("B")
             elif now > c["until"]:
                 self.capture = None; self.say("Nothing pressed. Cancelled.")
             elif not c["armed"]:
                 if not snap.on and all(snap.stick_mag(s) < 0.3 for s in vm.DECK_STICKS): c["armed"] = True
-            else:
-                want_stick = vm.vita_input(c["target"])["kind"] == "stick"
+            elif c.get("b_down") is None:
                 if want_stick:
                     for s in vm.DECK_STICKS:
                         if snap.stick_mag(s) > STICK_CAPTURE: self.finish_capture(s); break
                 else:
                     for s in vm.DECK_BUTTONS:
-                        if edge(s): self.finish_capture(s); break
+                        if s != "B" and edge(s): self.finish_capture(s); break
         elif not snap.back:
             if edge("A"): self.activate(self.focus)
             elif edge("B"): self.close()
@@ -371,12 +389,11 @@ class Mapper:
             elif edge("LB"): self.ed.undo() and self.say("Undo")
             elif edge("RB"): self.ed.redo() and self.say("Redo")
             elif edge("START"): self.save()
+            # v0.5.1: only the D-pad moves the selection. The sticks never do, so a selected stick can be
+            # pushed all the way round to see its deadzone and range (inspect mode).
             d = None
-            lx, ly = snap.sticks["LEFT_STICK"]
             for n, v in (("DPAD_UP", (0, -1)), ("DPAD_DOWN", (0, 1)), ("DPAD_LEFT", (-1, 0)), ("DPAD_RIGHT", (1, 0))):
                 if n in snap.on: d = v
-            if d is None and math.hypot(lx, ly) > 0.6:
-                d = (1, 0) if abs(lx) > abs(ly) and lx > 0 else (-1, 0) if abs(lx) > abs(ly) else (0, 1) if ly > 0 else (0, -1)
             if d is None: self.nav_dir = None
             elif d != self.nav_dir or now >= self.nav_repeat_t:
                 self.move_focus(*d)
@@ -568,14 +585,13 @@ class Mapper:
             if v and v["kind"] == "stick":
                 src = next((q for q in srcs if q in vm.DECK_STICKS), None)
                 if src:
-                    sx, sy = snap.sticks[src]
-                    val = self.ctx["stick_value"](int(sx * 32767), int(sy * 32767))
-                    self.text.draw(x, y, "Sent to Vita now: %s" % ("X %d  Y %d" % val if val else "centre (in deadzone)"), 16, COL["ok"]); y += 26
-                    self.text.draw(x, y, "0 = up/left, 128 = centre, 255 = down/right", 13, COL["dim"]); y += 24
+                    y = self.draw_stick_inspect(x, y, snap, src)
             for q in srcs:
                 others = [t for t in self.profile.targets_for(q) if t != self.focus]
                 if others: self.text.draw(x, y, "%s also drives %s" % (vm.deck_label(q), ", ".join(self.label(t) for t in others)), 14, COL["warn"]); y += 22
                 if q in vm.SELECT_COMBO_SHADOWED: self.text.draw(x, y, "Note: View + %s is a Vita Link hotkey" % vm.deck_label(q), 13, COL["dim"]); y += 20
+        self.draw_bind_button()
+        if v and v["kind"] == "stick" and not v["locked"]: return   # the inspector uses the space
         y = max(y + 10, 500)
         un = self.profile.unmapped()
         if un:
@@ -584,9 +600,49 @@ class Mapper:
         else:
             self.text.draw(x, y, "Every Vita input has a Deck control.", 15, COL["ok"]); y += 22
 
+    def stick_readout(self, snap, src):
+        """(raw x16, raw y16, sent (x, y) or None) for a Deck stick, through the app's real conversion."""
+        rx, ry = snap.raw.get(src, (0, 0))
+        return rx, ry, self.ctx["stick_value"](rx, ry)
+
+    def draw_stick_inspect(self, x, y, snap, src):
+        """Inspect mode: where the Deck stick is, the deadzone and full-push rings, and what the Vita gets."""
+        dz, anti, outer = self.ctx.get("stick_params", lambda: (0.15, 0.0, 1.0))()
+        rx, ry, val = self.stick_readout(snap, src)
+        R = 66; cx, cy = x + R + 4, y + R + 4
+        self.circle(cx, cy, R, (22, 25, 32)); self.ring(cx, cy, R, COL["ctrl_edge"], 2)
+        self.ring(cx, cy, max(2, int(R * outer)), COL["ok"], 2, 200)          # full push from here
+        self.circle(cx, cy, max(2, int(R * dz)), (70, 50, 30), 230)           # deadzone (nothing sent)
+        self.ring(cx, cy, max(2, int(R * dz)), COL["warn"], 2)
+        sx, sy = snap.sticks[src]
+        self.circle(cx + sx * R, cy + sy * R, 7, COL["text"])                # Deck stick, raw
+        if val:
+            ox, oy = (val[0] - 128) / 127.5, (val[1] - 128) / 127.5
+            self.circle(cx + ox * R, cy + oy * R, 6, COL["live"])             # what the Vita gets
+        tx = x + 2 * R + 20; ty = y
+        self.text.draw(tx, ty, "Deck raw", 13, COL["dim"]); ty += 18
+        self.text.draw(tx, ty, "X %d" % rx, 15); ty += 20
+        self.text.draw(tx, ty, "Y %d" % ry, 15); ty += 26
+        self.text.draw(tx, ty, "Sent to Vita", 13, COL["dim"]); ty += 18
+        self.text.draw(tx, ty, ("X %d" % val[0]) if val else "centre", 15, COL["ok"]); ty += 20
+        self.text.draw(tx, ty, ("Y %d" % val[1]) if val else "(deadzone)", 15, COL["ok"]); ty += 24
+        y += 2 * R + 14
+        self.text.draw(x, y, "deadzone %.2f   full push at %.0f%%%s" % (dz, outer * 100, ("   anti-deadzone %.2f" % anti) if anti else ""), 13, COL["dim"]); y += 18
+        self.text.draw(x, y, "0 = up/left, 128 = centre, 255 = down/right", 12, COL["dim"]); y += 18
+        return y
+
+    def draw_bind_button(self):
+        x1, y1, x2, y2 = BIND_BUTTON
+        v = vm.vita_input(self.focus) if self.focus not in OPTION_LABEL else None
+        if self.focus in OPTION_LABEL: label = "A  Switch"
+        elif v and v["locked"]: return
+        else: label = "A  Bind a Deck control..."
+        self.box(x1, y1, x2, y2, 12, (36, 70, 110)); self.frame(x1, y1, x2, y2, 12, COL["focus"], 2)
+        self.text.draw((x1 + x2) // 2, y1 + 9, label, 17, COL["text"], "center")
+
     def render(self, now=None):
         self.now = now or time.monotonic()
-        snap = self.snapshot() if self.fake_pad is not None else PadSnapshot(self.ctx["get_pad"]())
+        snap = self.snapshot()
         live = self.live_targets(snap)
         ren = self.ren
         sdl2.SDL_RenderSetLogicalSize(ren, W, H)
@@ -616,7 +672,7 @@ class Mapper:
         y = 600
         for line in iss[:3]:
             self.text.draw(330, y, "! " + line, 14, COL["warn"]); y += 22
-        self.text.draw(330, 740, "A  bind      X  clear      Y  front/rear      L1  undo      R1  redo      Menu  save      B  back",
+        self.text.draw(330, 740, "Tap/D-pad  select      A  bind      X  clear      Y  front/rear      L1/R1  undo/redo      Menu  save      B  back",
                        16, COL["text"])
         self.text.draw(330, 766, "Hold View + Menu 1.5 s: quit Vita Link (always works).  Mouse/touch: tap a Vita input.  Keyboard: arrows, Enter, Del, Tab, Ctrl+Z/Y/S, Esc.",
                        12, COL["dim"])
@@ -637,10 +693,11 @@ class Mapper:
         self.text.draw(640, 308, v["label"], 34, COL["text"], "center")
         what = "Push a Deck stick" if v["kind"] == "stick" else "Any button, trigger, back grip, or a keyboard key"
         if not c["armed"]: what = "Let go of everything first…"
+        if c.get("b_down") is not None and v["kind"] != "stick": what = "Keep holding B to bind B (let go = cancel)"
         self.text.draw(640, 362, what, 16, COL["dim"], "center")
         left = max(0.0, c["until"] - self.now) / CAPTURE_S
         self.box(390, 400, 390 + int(500 * left), 410, 5, COL["focus"])
-        self.text.draw(640, 420, "View or Esc = cancel", 14, COL["dim"], "center")
+        self.text.draw(640, 420, "B (tap), View or Esc = cancel" + ("" if v["kind"] == "stick" else "   ·   hold B 1 s = bind B"), 14, COL["dim"], "center")
 
 
 def _wrap(s, n):

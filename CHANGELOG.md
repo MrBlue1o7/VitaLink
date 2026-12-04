@@ -3,6 +3,18 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Fix: stick pushed all the way down could reach the Vita as UP (LBP layer changes).** SDL's
+  Steam Deck driver negates the raw stick Y; raw -32768 (full down) wraps to -32768 (full up). Vita Link
+  now reads -32768 on a Deck stick Y axis as full down (only for the Deck's own controller).
+- Input trace: `TRACE_INPUT=1` (or `--trace-input`, `VITALINK_TRACE_INPUT=1`) logs every change of what
+  is sent (raw Deck sticks, sent sticks, buttons, touch) to `vitalink-input-trace.log`; the overlay's
+  SENT line always shows the last state sent.
+- Mapper: tapping a control selects and inspects it (no more instant bind). A selected stick shows its
+  live position, deadzone and full-push rings, raw and sent values; only the D-pad moves the selection;
+  binding starts with A (or the Bind button), B tap cancels, hold B 1 s binds B itself.
+- Audio: when the Deck has no real output (default sink `auto_null`, e.g. the speaker amps failed to wake
+  after sleep), the overlay and doctor say so instead of "AUDIO ON", and the Vita loopback moves to the
+  speakers by itself when they come back.
 - **Mirror mode (experimental): the Deck's screen on the Vita.** `vitalink_mirror.py` captures the
   Deck, sends 480x272 RGB565 frames over USB (the vendor interface's alternate setting 1) and turns
   the Vita's controller state into a uinput gamepad, so a game on the Deck plays handheld on the Vita.

@@ -41,6 +41,14 @@ jobs:
         working-directory: deck
         run: python3 tests/test_mapping_v05.py
 
+      - name: Stick input (Deck full-down wrap), input trace, mapper inspect mode
+        working-directory: deck
+        run: python3 tests/test_input_v051.py
+
+      - name: Audio with no real output device (auto_null)
+        working-directory: deck
+        run: python3 tests/test_audio_v051.py
+
       - name: Doctor checks
         working-directory: deck
         run: python3 tests/test_doctor.py

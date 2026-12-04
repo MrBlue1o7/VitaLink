@@ -37,11 +37,27 @@ def find_source(key=SOURCE_KEY, allow_monitor=False):
                 return n
     return names[0] if names else None
 
+NULL_SINKS = ("auto_null", "")   # PipeWire's placeholder when there is no real output at all
+
+def default_sink():
+    """The sound server's default sink name ('' if unknown)."""
+    for line in _pactl("info").splitlines():
+        if line.lower().startswith("default sink:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+def no_output(sink):
+    """True when there is nothing real to play to (e.g. 'auto_null' = Dummy Output: the Deck's
+    speaker amps failed to wake after sleep and PipeWire dropped the speaker sink)."""
+    return (sink or "").strip() in NULL_SINKS
+
 class AudioRoute:
     def __init__(self, state_path, latency_ms=30, enabled=True, key=SOURCE_KEY, sink=None, log=None, poll_s=2.0, allow_monitor=False):
         self.state_path, self.latency, self.enabled, self.key = state_path, int(latency_ms), enabled, key
         self.sink, self.log, self.poll_s, self.allow_monitor = sink, log or (lambda m: None), poll_s, allow_monitor
         self.module = None; self.source = None; self.watcher = None
+        self.loaded_sink = None      # default sink when the loopback was loaded (v0.5.1)
+        self.out_sink = None
         self.status = "off" if not enabled else "starting"
         self.lock = threading.Lock(); self._stop = threading.Event(); self.thread = None
 
@@ -78,6 +94,7 @@ class AudioRoute:
         if self.sink: args.insert(3, "sink=%s" % self.sink)
         mid = _pactl(*args).strip()
         self.module, self.source = mid, source
+        self.loaded_sink = self.sink or self.out_sink
         self._save(); self._spawn_watcher(mid)
         self.log("audio: loopback %s loaded from %s (%d ms)" % (mid, source, self.latency))
 
@@ -120,11 +137,27 @@ class AudioRoute:
                         except OSError: pass
                         self.watcher = None
                 src = find_source(self.key, self.allow_monitor)
+                if not self.sink:
+                    out = default_sink()
+                    if out != self.out_sink:
+                        if no_output(out):
+                            self.log("audio: no real output device (default sink %r = Dummy Output). The Deck's "
+                                     "speakers/headphones are missing from PipeWire: a system audio problem, not the "
+                                     "Vita. Reboot, or: systemctl --user restart wireplumber pipewire pipewire-pulse" % out)
+                        elif self.out_sink is not None:
+                            self.log("audio: output device now %s" % out)
+                        self.out_sink = out
+                    # loaded onto the Dummy Output, and a real output is back: load again so it plays there
+                    if self.module and no_output(self.loaded_sink) and not no_output(out):
+                        self._unload()
                 if self.module and src != self.source:
                     self._unload()
                 if src and not self.module:
                     self._load(src)
-                self.status = "on" if self.module else "waiting"
+                if not self.sink and no_output(self.out_sink):
+                    self.status = "no-output"
+                else:
+                    self.status = "on" if self.module else "waiting"
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
                 self.status = "error"; self.log("audio: %s" % e)
 

@@ -71,3 +71,7 @@ MOUSE=touch
 # STICK_OUTER (0.5-1.0, default 1.0): how far the Deck stick must go for a full Vita push.
 #ANTI_DEADZONE=0.0
 #STICK_OUTER=1.0
+# 1 = write every change of what is sent to the Vita (raw Deck sticks, sent sticks, buttons, touch) to
+# vitalink-input-trace.log, for "this input does not work in game X" reports. The overlay (View+Y) always
+# shows the last state sent on its SENT line.
+#TRACE_INPUT=0

@@ -252,8 +252,13 @@ def probe_audio(context=None):
     for line in info.stdout.splitlines():
         if line.lower().startswith("default sink:"):
             sink = line.split(":", 1)[1].strip()
-    checks = [Check("audio", "audio output", OK if sink else WARN, sink or "no default sink",
-                    "" if sink else "pick an output device in the desktop sound settings")]
+    if sink == "auto_null":
+        checks = [Check("audio", "audio output", FAIL, "auto_null (Dummy Output): no speakers or headphones in PipeWire",
+                        "a system audio problem, not Vita Link (on the Deck usually the speaker amps failing to wake "
+                        "after sleep): reboot, or run systemctl --user restart wireplumber pipewire pipewire-pulse")]
+    else:
+        checks = [Check("audio", "audio output", OK if sink else WARN, sink or "no default sink",
+                        "" if sink else "pick an output device in the desktop sound settings")]
     sources = _run(["pactl", "list", "short", "sources"])
     found = None
     if sources is not None and sources.returncode == 0:
