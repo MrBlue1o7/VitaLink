@@ -3,6 +3,15 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Frame generation launcher (`run-lsfg.sh`) for Decky LSFG-VK.** lsfg-vk only hooks Vulkan swapchains
+  and Vita Link draws with OpenGL, so the new `deck/run-lsfg.sh` runs Vita Link's OpenGL through Zink
+  (`MESA_LOADER_DRIVER_OVERRIDE=zink`, `GALLIUM_DRIVER=zink`, `LIBGL_KOPPER_DRI2=1`) and starts it through the
+  plugin's `~/lsfg` script. Steam launch option: `/home/deck/VitaLink-next/run-lsfg.sh %command%` (the
+  default start keeps an empty launch option and is unchanged). `LSFG_FPS` (default 30; `off` keeps your
+  Select+B mode) asks the Vita for that rate for the launch only, `LSFG_ZINK`, `LSFG_KOPPER_DRI2` and
+  `LSFG_LAUNCHER` are in `vitalink.conf.example`. If `~/lsfg` is missing Vita Link starts normally.
+  `last-run.log` shows a `frame generation launcher: GL=zink ...` line. Not measured yet: how frame
+  generation looks or feels with Vita Link (present pacing is unchanged: it presents every refresh).
 - **Fix: crunchy/distorted Vita audio right after plugging the Vita in (clean after restarting Vita
   Link).** The loopback was linked while the Vita's USB audio was still starting; PipeWire logged the
   burst as `front:2c: follower delay:656 target:384 ... resync` and the loopback's rate adaption

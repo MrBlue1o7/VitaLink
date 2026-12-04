@@ -125,3 +125,17 @@ The Vita turns its screen back on by itself when Vita Link quits or crashes, or 
 Needs USB controls (CONTROLS=auto/usb) and the Vita Link plugin build with bcdDevice 0x0101 or newer;
 otherwise the overlay says what is missing and nothing is sent. (v0.4.3 used vitacompanion `screen off`,
 which raised the lock screen; that is gone.)
+
+## Frame generation (Decky LSFG-VK), optional
+
+Needs the Decky LSFG-VK plugin set up (its `~/lsfg` script) and Lossless Scaling installed. In Steam,
+open the Vita Link shortcut's Properties and set the launch options to exactly:
+
+    /home/deck/VitaLink-next/run-lsfg.sh %command%
+
+(use your own install folder; leave it empty for a normal start). `run-lsfg.sh` runs Vita Link's OpenGL
+through Zink, because lsfg-vk only sees Vulkan, asks the Vita for 30 fps (30 x 2 = 60 on the Deck's 60 Hz
+screen) and starts Vita Link through `~/lsfg`. The multiplier and flow scale are the plugin's. Settings
+(`LSFG_FPS`, `LSFG_ZINK`, `LSFG_KOPPER_DRI2`, `LSFG_LAUNCHER`) are in `vitalink.conf.example`. To check it is
+active, open `last-run.log` after a run: a `frame generation launcher: GL=zink Vulkan ...` line means Zink is
+on, `lsfg-vk:` lines mean the layer loaded. To undo: clear the launch options.

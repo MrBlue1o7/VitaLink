@@ -57,6 +57,12 @@ jobs:
         working-directory: deck
         run: python3 tests/test_protocol_vectors.py
 
+      - name: Frame-generation launcher (run-lsfg.sh)
+        working-directory: deck
+        run: |
+          bash -n run-lsfg.sh
+          python3 tests/test_lsfg_launcher.py
+
       - name: Mirror protocol and controls tests
         working-directory: deck
         run: python3 tests/test_mirror.py

@@ -92,3 +92,16 @@ MOUSE=touch
 #START_MODE=normal
 #MIRROR_SOURCE=pipewire
 #MIRROR_STAY=0
+
+# ---- v0.5.3 frame generation (Decky LSFG-VK / Lossless Scaling; run-lsfg.sh) ------------------------
+# lsfg-vk only works on Vulkan, Vita Link draws with OpenGL, so run-lsfg.sh runs Vita Link's OpenGL through
+# Zink and then starts it through the Decky plugin's ~/lsfg script. Steam launch option for the shortcut:
+#   /home/deck/VitaLink-next/run-lsfg.sh %command%        (normal start: leave the launch option empty)
+# All optional (the environment overrides these):
+#LSFG_ZINK=1          1 = OpenGL through Zink (needed for frame generation); 0 = off
+#LSFG_KOPPER_DRI2=1   1 = LIBGL_KOPPER_DRI2=1, the usual Zink-under-gamescope workaround; 0 = off
+#LSFG_FPS=30          video rate asked of the Vita for this launch: 30, 60 or off. 30 + 2x frame generation
+#                     = 60 on the Deck's 60 Hz screen. off = use your remembered Select+B mode.
+#LSFG_LAUNCHER=       the Decky script to run (default ~/lsfg)
+# The multiplier, flow scale and profile come from the Decky LSFG-VK plugin. With frame generation active,
+# last-run.log has a "frame generation launcher:" line (GL=zink ...) and "lsfg-vk:" lines.

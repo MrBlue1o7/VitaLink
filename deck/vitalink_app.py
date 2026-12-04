@@ -46,6 +46,21 @@ def video_mode_name(size, fps):
     return "CUSTOM"
 TOUCH_W, TOUCH_H = 1920, 1088
 
+def fps_from_env(environ=None):
+    """v0.5.3: VITALINK_FPS=30|60 (set by run-lsfg.sh from LSFG_FPS) picks the video rate for this launch only;
+    an explicit --fps still wins and the remembered Select+B mode file is left alone."""
+    v = ((os.environ if environ is None else environ).get("VITALINK_FPS") or "").strip()
+    return int(v) if v in ("30", "60") else None
+
+def gl_renderer_string():
+    """The OpenGL renderer string of the current context, e.g. 'zink Vulkan 1.4(AMD ... RADV VANGOGH)' when
+    Zink is active (frame generation needs that), or '?'. Needs the SDL renderer's context to be current."""
+    try:
+        gs = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_uint)(sdl2.SDL_GL_GetProcAddress(b"glGetString"))
+        return (gs(0x1F01) or b"?").decode(errors="replace")
+    except Exception:
+        return "?"
+
 # ----------------------------------------------------------------------------- V4L2 capture
 c_u32, c_u8 = ctypes.c_uint32, ctypes.c_uint8
 def _IOC(d, nr, size): return (d << 30) | (size << 16) | (ord("V") << 8) | nr
@@ -1563,6 +1578,10 @@ class App:
             signal.signal(sig, on_signal)
         print("Vita Link %s: renderer=%s host=%s controls=%s pad=%s" % (VERSION, self.renderer_name, a.host, a.controls,
               pad_describe(self.pad)), flush=True)
+        if os.environ.get("VITALINK_LSFG"):   # started through run-lsfg.sh: say what is active (last-run.log)
+            print("frame generation launcher: GL=%s zink=%s lsfg profile=%s video=%s@%d%s" % (gl_renderer_string(),
+                  os.environ.get("MESA_LOADER_DRIVER_OVERRIDE", "off"), os.environ.get("LSFG_PROCESS", "?"),
+                  video_mode_name(a.capture, a.fps), a.fps, " (VITALINK_FPS)" if fps_from_env() else ""), flush=True)
         print("stick Y unwrap: %s" % ("on (HIDAPI Deck pad)" if self.pad_wraps() else "off"), flush=True)
         print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
               " wifi-saver" if a.wifi_saver else "", " log=" + a.log_file if a.log else ""), flush=True)
@@ -1684,6 +1703,7 @@ def main():
     a.size = tuple(int(v) for v in a.size.lower().split("x"))
     a.conf = read_conf(a.conf)
     a.video_remember = a.conf.get("VIDEO_REMEMBER", "1").strip().lower() not in ("0", "off", "no", "false")
+    if a.fps is None: a.fps = fps_from_env()   # run-lsfg.sh LSFG_FPS: this launch only
     saved_size = saved_fps = None
     if a.video_remember and a.fps is None and a.capture is None:
         try:   # last Select+B pick

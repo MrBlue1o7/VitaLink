@@ -32,7 +32,7 @@ if ! grep -q '^VITA_SCREEN=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4.3 Vita screen/,/^VITA_SCREEN=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4.3 Vita screen setting to vitalink.conf (VITA_SCREEN=auto)"
 fi
-chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" "$DEST/vitalink_mapping.py" "$DEST/vitalink_mapper.py" "$DEST/vitalink_mirror.py" "$DEST/vitalink_mirror_mode.py"
+chmod +x "$DEST/run-vitalink.sh" "$DEST/run-lsfg.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" "$DEST/vitalink_mapping.py" "$DEST/vitalink_mapper.py" "$DEST/vitalink_mirror.py" "$DEST/vitalink_mirror_mode.py"
 mkdir -p "$HOME/.local/share/applications"
 if [ "$DEST" = "$HOME/VitaLink" ]; then
   DESKTOP="$HOME/.local/share/applications/vitalink.desktop"; LABEL="Vita Link"
