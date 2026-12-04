@@ -63,6 +63,10 @@ jobs:
           bash -n run-lsfg.sh
           python3 tests/test_lsfg_launcher.py
 
+      - name: Frame-generation pacing (present only on new video / UI change, control tick, no recreation)
+        working-directory: deck
+        run: python3 tests/test_lsfg_pacing.py
+
       - name: Mirror protocol and controls tests
         working-directory: deck
         run: python3 tests/test_mirror.py

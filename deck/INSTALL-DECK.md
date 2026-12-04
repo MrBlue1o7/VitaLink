@@ -126,16 +126,39 @@ Needs USB controls (CONTROLS=auto/usb) and the Vita Link plugin build with bcdDe
 otherwise the overlay says what is missing and nothing is sent. (v0.4.3 used vitacompanion `screen off`,
 which raised the lock screen; that is gone.)
 
-## Frame generation (Decky LSFG-VK), optional
+## Frame generation (Decky LSFG-VK), optional, off by default
 
-Needs the Decky LSFG-VK plugin set up (its `~/lsfg` script) and Lossless Scaling installed. In Steam,
-open the Vita Link shortcut's Properties and set the launch options to exactly:
+Nothing below is used unless you start Vita Link through `run-lsfg.sh`; the normal start does not change.
+
+Needs: the Decky LSFG-VK plugin set up (its `~/lsfg` script; built against 0.12.2), Lossless Scaling installed
+from Steam, Game Mode. In Steam, open the Vita Link shortcut's Properties and set the launch options to
+exactly (your own install folder, nothing else):
 
     /home/deck/VitaLink-next/run-lsfg.sh %command%
 
-(use your own install folder; leave it empty for a normal start). `run-lsfg.sh` runs Vita Link's OpenGL
-through Zink, because lsfg-vk only sees Vulkan, asks the Vita for 30 fps (30 x 2 = 60 on the Deck's 60 Hz
-screen) and starts Vita Link through `~/lsfg`. The multiplier and flow scale are the plugin's. Settings
-(`LSFG_FPS`, `LSFG_ZINK`, `LSFG_KOPPER_DRI2`, `LSFG_LAUNCHER`) are in `vitalink.conf.example`. To check it is
-active, open `last-run.log` after a run: a `frame generation launcher: GL=zink Vulkan ...` line means Zink is
-on, `lsfg-vk:` lines mean the layer loaded. To undo: clear the launch options.
+`run-lsfg.sh`:
+- runs Vita Link's OpenGL through Zink, because lsfg-vk only sees Vulkan;
+- writes a **private copy** of the plugin's lsfg config (`.lsfg-vk.private.toml`, next to the app) with present
+  mode `fifo` (vsync) and points `LSFG_CONFIG` at it. The plugin's mailbox mode has no vsync and made Vita Link spin
+  at 150+ passes a second; `~/.config/lsfg-vk` is only read, never changed;
+- asks the Vita for 30 fps for that launch (30 x 2 = 60 on the Deck's 60 Hz screen: 30 real plus 30 generated);
+- starts Vita Link through `~/lsfg`. Flow scale and the profile are the plugin's; `LSFG_MULTIPLIER` can override the
+  multiplier in the private copy.
+
+In this mode Vita Link presents only on a new Vita frame or a screen change, and the controls tick on their own
+(about 250 a second). Do not type the Zink variables or `~/lsfg` into the launch options: Steam mangles them.
+
+Settings (`LSFG_FPS`, `LSFG_FIFO`, `LSFG_MULTIPLIER`, `LSFG_PACED`, `LSFG_ZINK`, `LSFG_KOPPER_DRI2`, `LSFG_DEBUG`,
+`LSFG_LAUNCHER`) are in `vitalink.conf.example`.
+
+Latency: 2x frame generation holds back about one source frame (33 ms at 30 fps) plus a vsync interval, an estimate,
+not a measurement. SMOOTH mode (Select+B) gives 60 fps with no frame generation and no added delay if the Vita game
+itself runs at 60. A whole multiplier cannot do 50 -> 60 with about 10 generated frames; that needs an adaptive mode
+this plugin version does not have.
+
+Check: `last-run.log` shows `GL=zink Vulkan ...`, `frame generation lsfg config: private copy ... fifo` and
+`lsfg-vk: ... Present Mode: 2`. For trouble, start once with `LSFG_DEBUG=1` (in `vitalink.conf`): an `lsfg:` line a
+second (control ticks, presents by cause) and Vulkan/Mesa logging go into `last-run.log`.
+
+Rollback: clear the shortcut's launch options. To return to the previous version, restore the backup folder the
+installer made (`VitaLink-next.backup-...`, same parent folder) and keep your `vitalink.conf`.

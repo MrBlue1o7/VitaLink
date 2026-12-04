@@ -195,9 +195,13 @@ over the Vita's USB link ([measurement notes](https://github.com/devnoname120/vi
 on a Mac host, where 960x544 capture reached 52-57 FPS depending on the port).
 FULL needs slightly more than that, so it cannot hold a steady 60 FPS; 896x504, SMOOTH
 and 30 FPS fit within it. On the Deck, one overlay reading in FULL mode showed
-51 FPS (the screenshot above, Vita Link 0.1). Delivered frame rates on the Deck
-have **not yet been benchmarked** per mode; to do it, close Vita Link and run
-`python3 ~/VitaLink/vitalink_videobench.py`, which prints frames per second,
+51 FPS (the screenshot above, Vita Link 0.1). One run of the bench on a Steam Deck
+(2026-12-04, 8 s per mode, one game on screen) delivered **49.2 FPS in FULL, 60.1 FPS in SMOOTH and
+30.0 FPS in 30 FPS mode**, with frame gaps of 20.3, 16.7 and 33.4 ms. The *distinct* (changed)
+frames in that run were only 25-30 a second in every mode: the game on the Vita was drawing about
+30 new pictures a second, so most of the 49 or 60 delivered frames were repeats. What counts is the
+game's own frame rate. To measure your own, close Vita Link and run
+`python3 ~/VitaLink/vitalink_videobench.py` (use your install folder), which prints frames per second,
 distinct frames per second and frame-gap statistics for each mode.
 
 [docs/benchmarks.md](docs/benchmarks.md) holds the reference rig, the same numbers labelled
@@ -211,6 +215,68 @@ calculated / measured on one setup / reproduced, and a template for contributing
 | USB controls, Deck to Vita | not yet measured | with `VITA_SCREEN=on`, film the Deck's buttons and the Vita's own screen together with a 240 FPS camera and count frames from press to reaction; repeat with `CONTROLS=wifi` to compare |
 | Video, Vita to Deck screen | not yet measured | film a running timer on the Vita screen next to its picture on the Deck (with `VITA_SCREEN=on`) and compare |
 | Deck battery drain | not yet measured | on battery, log `cat /sys/class/power_supply/BAT1/power_now` (µW) every 10 s for 30 minutes with Vita Link running, and again idle, then compare |
+
+### Frame generation (optional, off by default)
+
+Decky LSFG-VK (Lossless Scaling frame generation) can double a 30 FPS picture to 60 on the Deck's
+60 Hz screen. It is **off unless you start Vita Link through `run-lsfg.sh`**; the normal launcher,
+`run-vitalink.sh`, never reads any of these settings.
+
+**Requirements:** the Decky LSFG-VK plugin installed and set up on the Deck (its `~/lsfg` script must
+exist), Lossless Scaling installed from Steam (the plugin finds its `Lossless.dll`), and Game Mode.
+This was built against Decky LSFG-VK 0.12.2 (lsfg-vk 1.x config). Newer plugins write a different config
+format; the wrapper then uses it unchanged and says so in `last-run.log`.
+
+**Launch option:** in Steam, on the Vita Link shortcut's Properties, set the launch options to exactly
+this (your own install folder), nothing else:
+
+    /home/deck/VitaLink-next/run-lsfg.sh %command%
+
+lsfg-vk only sees Vulkan, and Vita Link draws with OpenGL, so `run-lsfg.sh` runs the OpenGL through
+Zink (OpenGL on Vulkan). Do not paste `MESA_LOADER_DRIVER_OVERRIDE=...` or `~/lsfg` into the launch
+options yourself: Steam rewrites non-Steam launch options (it dropped the spaces and the `/`), and the
+app then does not start. The wrapper does all of it.
+
+**What it does for smooth, correct pacing:**
+- The plugin's profile asks for the *mailbox* present mode, which has no vsync. Vita Link then ran
+  150+ loop passes a second (the Deck reported 300+ fps) and frame generation worked on repeated
+  pictures: laggy, and the GPU was saturated. `run-lsfg.sh` gives lsfg-vk a **private copy** of the
+  plugin's config (`.lsfg-vk.private.toml` next to the app) with present mode `fifo` (vsync) and points
+  `LSFG_CONFIG` at it. The plugin's config in `~/.config/lsfg-vk` is only read, never changed.
+- Vita Link draws and presents only when a **new Vita frame** arrives or something on screen changed
+  (overlay, text, a message). Repeated frames are not presented again.
+- Controls are read on their own tick, about 250 times a second, whether or not a picture is presented.
+  Toggling the overlay (Select+Y) only flips a flag: no texture, renderer or window is recreated.
+
+**30 FPS mode:** while frame generation is on, `run-lsfg.sh` asks the Vita for 30 FPS for that
+launch only (`LSFG_FPS=30`, your remembered Select+B mode is untouched). 30 real frames with the
+plugin's 2x multiplier is 60 on the screen: 30 real plus 30 generated frames a second. It is a whole
+multiplier: 49 to 60 with only about 10 generated frames a second needs an *adaptive* mode, which
+Decky LSFG-VK 0.12.2 and lsfg-vk 1.x do not have.
+
+**The alternative, no frame generation:** SMOOTH mode (864x488, Select+B) delivered 60.1 FPS in one
+measurement, and nothing is added to the picture. If the Vita game itself draws 60 frames a second,
+that is the best answer: lower latency, no generated frames.
+
+**The latency trade-off (not measured, an estimate):** 2x frame generation holds back about one source
+frame (33 ms at 30 FPS) plus a vsync interval, so expect roughly 30-50 ms more between the Vita and the
+Deck's screen than the normal start, on top of the USB video delay. It makes 30 FPS look smoother; it
+does not make the game feel faster. Controls are not delayed (they are sent on their own tick), but you
+see their result later.
+
+**Settings** (all optional, in `vitalink.conf` or the environment; see `deck/vitalink.conf.example`):
+`LSFG_FPS`, `LSFG_FIFO`, `LSFG_MULTIPLIER`, `LSFG_PACED`, `LSFG_ZINK`, `LSFG_KOPPER_DRI2`,
+`LSFG_DEBUG`, `LSFG_LAUNCHER`.
+
+**Check it works:** open `last-run.log` after a run. You want `GL=zink Vulkan ...`,
+`frame generation lsfg config: private copy ... present mode fifo` and `lsfg-vk: ... Present Mode: 2`
+(2 = FIFO; 1 was mailbox). If the screen freezes or the picture is wrong, quit and start once with
+`LSFG_DEBUG=1` in `vitalink.conf`; `last-run.log` then gets an `lsfg:` line every second (control ticks,
+presents by cause, longest gaps) plus Vulkan and Mesa messages. Send that log with the problem.
+
+**Rollback:** clear the shortcut's launch options (back to a normal start; nothing else to undo).
+Delete `.lsfg-vk.private.toml` if you like; nothing reads it unless `run-lsfg.sh` writes it again.
+To go back to the previous Vita Link folder, see [How do I uninstall?](#how-do-i-uninstall).
 
 ## Building
 

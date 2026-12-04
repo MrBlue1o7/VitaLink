@@ -30,6 +30,7 @@ import vitalink_usbinput as usbin
 import vitalink_mapping as vmap
 
 VERSION = "0.5.0-dev"
+CONTROL_TICK_S = 0.004   # frame-generation mode: control/input tick (about 250 Hz), independent of presents
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
 # ceiling, so it tops out around 50-57 fps; 864x488 (~38 MB/s) fits a full, evenly paced 60.
@@ -64,6 +65,57 @@ def gl_renderer_string():
 # ----------------------------------------------------------------------------- V4L2 capture
 c_u32, c_u8 = ctypes.c_uint32, ctypes.c_uint8
 def _IOC(d, nr, size): return (d << 30) | (size << 16) | (ord("V") << 8) | nr
+def lsfg_paced_from_env(environ=None):
+    """v0.5.3: True only when started through run-lsfg.sh (VITALINK_LSFG set) and VITALINK_PACED is not 0/off:
+    the window then presents only when there is something new to show (see PresentPacer). Plain
+    run-vitalink.sh never sets VITALINK_LSFG, so normal runs are unchanged."""
+    e = os.environ if environ is None else environ
+    if not (e.get("VITALINK_LSFG") or "").strip():
+        return False
+    return (e.get("VITALINK_PACED") or "1").strip().lower() not in ("0", "off", "no", "false")
+
+
+class PresentPacer:
+    """Decides, once per control tick, whether this tick should draw and present a picture.
+
+    Frame generation (lsfg-vk) turns EVERY present into a source frame. Presenting on every loop pass
+    (repeated Vita frames included) feeds it duplicates and, with a non-vsync present mode, made the loop
+    spin at 150+ passes a second. Present when:
+      * a new Vita video frame arrived, or
+      * what the window shows changed (overlay on/off, text, toast, cursor: the 'ui signature'), or
+      * the picture has not been refreshed for HEARTBEAT_S (keeps the window alive), or
+      * `always` (mapper, doctor, Mirror: not video, drawn the old way, once per pass).
+    Pure logic with the clock passed in, so it is unit-tested without a window."""
+    HEARTBEAT_S = 0.5
+
+    def __init__(self):
+        self.last_present = None
+        self.last_sig = None
+        self.presents = self.new_frame_presents = self.ui_presents = self.heartbeat_presents = 0
+
+    def due(self, now, new_frame, sig, always=False):
+        if always:
+            reason = "always"
+        elif self.last_present is None:
+            reason = "first"
+        elif new_frame:
+            reason = "frame"
+        elif sig != self.last_sig:
+            reason = "ui"
+        elif now - self.last_present >= self.HEARTBEAT_S:
+            reason = "heartbeat"
+        else:
+            return None
+        return reason
+
+    def done(self, now, reason, sig):
+        self.last_present, self.last_sig = now, sig
+        self.presents += 1
+        if reason == "frame": self.new_frame_presents += 1
+        elif reason == "ui": self.ui_presents += 1
+        elif reason == "heartbeat": self.heartbeat_presents += 1
+
+
 class v4l2_pix_format(ctypes.Structure):
     _fields_ = [(n, c_u32) for n in "width height pixelformat field bytesperline sizeimage colorspace priv flags ycbcr_enc quantization xfer_func".split()]
 class _fmt_u(ctypes.Union):
@@ -917,6 +969,13 @@ class App:
         self.have_frame = False
         self.last_mouse_move = 0.0
         self.test_events = []
+        # v0.5.3 frame generation (run-lsfg.sh): present only on new video / UI change, fixed control tick
+        self.paced = lsfg_paced_from_env()
+        self.lsfg_debug = bool((os.environ.get("VITALINK_LSFG_DEBUG") or "").strip() not in ("", "0"))
+        self.pacer = PresentPacer()
+        self.new_frame = False
+        self.last_frame_t = 0.0
+        self.tex_creates = self.ren_creates = self.overlay_toggles = 0
         self.trackpad = {}
         self.doctor = None   # Select + D-pad Right / F7: the doctor's short report, or None
         self._wrap_key, self._wrap_val = None, False
@@ -1027,8 +1086,9 @@ class App:
             self.cap = None; self.cap_err = ("VIDEO ERROR: %s" % e)[:60]
 
     def pump_video(self):
+        """True when a new video frame was taken this call."""
         if not self.cap:
-            return
+            return False
         try:
             got = self.cap.latest()
         except OSError as e:  # unplugged
@@ -1036,7 +1096,7 @@ class App:
             if self.a.vita_screen != "on":   # Vita unplugged (the plugin already relit it): off again when video is back
                 if self.screen.want_off: self.screen.set_off(False)
                 self.screen_auto_done = False
-            return
+            return False
         if got:
             idx, ts = got
             sdl2.SDL_UpdateTexture(self.tex, None, ctypes.c_void_p(self.cap.ptr(idx)), self.cap.pitch)
@@ -1053,6 +1113,8 @@ class App:
             del self.cap.stamps[:]
             if len(self.iv_win) > 300: del self.iv_win[:-300]
             self.age_ms = (time.clock_gettime(time.CLOCK_MONOTONIC) - ts) * 1000 if ts > 0 else None
+            return True
+        return False
 
     # -- geometry
     def dst_rect(self):
@@ -1084,6 +1146,7 @@ class App:
 
     def toggle_overlay(self):
         self.overlay = not self.overlay; self.overlay_until = 0
+        self.overlay_toggles += 1   # only a flag: no texture, renderer or window call (frame generation hates swapchain churn)
 
     def toggle_vita_screen(self, now):
         off = self.screen.toggle()
@@ -1118,6 +1181,7 @@ class App:
         if not new: return
         if self.tex: sdl2.SDL_DestroyTexture(self.tex)
         self.tex, self.tex_size = new, (w, h)
+        self.tex_creates += 1
         sdl2.SDL_SetTextureScaleMode(self.tex, sdl2.SDL_ScaleModeLinear if self.smooth else sdl2.SDL_ScaleModeNearest)
         self.have_frame = False
 
@@ -1508,6 +1572,19 @@ class App:
         if now < self.toast_until and self.toast != head:
             draw_text(self.ren, max(10, w // 2 - len(self.toast) * 6), h - 58, self.toast, 3, (120, 255, 160))
 
+    def ui_signature(self, now):
+        """Everything the window shows besides the video picture, as a comparable tuple (PresentPacer redraws when
+        it changes). Cheap: the heavy overlay stats are only read while the overlay is up."""
+        ov = self.overlay or now < self.overlay_until
+        cursor = self.last_mouse_move if (self.fullscreen and now - self.last_mouse_move < 2.0) else None
+        toast = self.toast if now < self.toast_until else None
+        extra = None
+        if ov:
+            # overlay numbers: refreshed on new video frames, and every 0.1 s while the video is stalled
+            extra = (self.input_line, self.iv_text, round(self.fps), self.link.status,
+                     int(now * 10) if now - self.last_frame_t > 0.1 else None)
+        return (ov, toast, cursor, self.cap_err, self.have_frame, self.doctor is not None, self.mapper is not None, extra)
+
     def render(self, now):
         sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 255)
         sdl2.SDL_RenderClear(self.ren)
@@ -1547,6 +1624,7 @@ class App:
         self.win = sdl2.SDL_CreateWindow(b"Vita Link", sdl2.SDL_WINDOWPOS_CENTERED, sdl2.SDL_WINDOWPOS_CENTERED, a.size[0], a.size[1], flags)
         rflags = sdl2.SDL_RENDERER_ACCELERATED | (0 if a.no_vsync else sdl2.SDL_RENDERER_PRESENTVSYNC)
         self.ren = sdl2.SDL_CreateRenderer(self.win, -1, rflags) or sdl2.SDL_CreateRenderer(self.win, -1, 0)
+        self.ren_creates += 1
         info = sdl2.SDL_RendererInfo(); sdl2.SDL_GetRendererInfo(self.ren, ctypes.byref(info))
         self.renderer_name = info.name.decode()
         sdl2.SDL_SetYUVConversionMode(0)  # SDL_YUV_CONVERSION_JPEG = 0  # Vita sends full-range BT.601
@@ -1582,12 +1660,17 @@ class App:
             print("frame generation launcher: GL=%s zink=%s lsfg profile=%s video=%s@%d%s" % (gl_renderer_string(),
                   os.environ.get("MESA_LOADER_DRIVER_OVERRIDE", "off"), os.environ.get("LSFG_PROCESS", "?"),
                   video_mode_name(a.capture, a.fps), a.fps, " (VITALINK_FPS)" if fps_from_env() else ""), flush=True)
+            print("frame generation pacing: %s%s" % ("present on new video / UI change only, control tick %d Hz" % round(1 / CONTROL_TICK_S)
+                  if self.paced else "off (present every pass)", "  debug: lsfg: lines every second" if self.lsfg_debug else ""), flush=True)
+        if os.environ.get("VITALINK_LSFG") and os.environ.get("VITALINK_LSFG_INFO"):
+            print("frame generation " + os.environ["VITALINK_LSFG_INFO"], flush=True)
         print("stick Y unwrap: %s" % ("on (HIDAPI Deck pad)" if self.pad_wraps() else "off"), flush=True)
         print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
               " wifi-saver" if a.wifi_saver else "", " log=" + a.log_file if a.log else ""), flush=True)
         if self.logger:
             self.logger("pad: %s" % (sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"))
         t_start = time.monotonic()
+        pace_stats = {}
         ev = sdl2.SDL_Event()
         pending = sorted(self.test_events)
         while self.running:
@@ -1611,18 +1694,40 @@ class App:
                 time.sleep(0.016)
                 continue
             self.try_open_capture()
-            self.pump_video()
+            self.new_frame = self.pump_video()
+            if self.new_frame: self.last_frame_t = now
             if self.mapper is not None:   # v0.5 visual mapper: nothing reaches the Vita while it is open
                 self.mapper.tick(now)
                 self.controls.tick(now, {})
                 self.screen.tick(now)
                 if self.mapper is not None: self.mapper.render(now)
                 else: self.render(now)
-            else:
+                sdl2.SDL_RenderPresent(self.ren)
+            elif not self.paced:
                 self.controls.tick(now, self.build_desired(now))
                 self.screen.tick(now)
                 self.render(now)
-            sdl2.SDL_RenderPresent(self.ren)
+                sdl2.SDL_RenderPresent(self.ren)
+            else:
+                # frame generation: the control tick above/below runs every pass (about 250 a second, independent
+                # of the picture); the picture is drawn and presented only when PresentPacer says so
+                self.controls.tick(now, self.build_desired(now))
+                self.screen.tick(now)
+                sig = self.ui_signature(now)
+                why = self.pacer.due(now, self.new_frame, sig, always=self.doctor is not None)
+                if why:
+                    self.render(now)
+                    t_p = time.monotonic()
+                    sdl2.SDL_RenderPresent(self.ren)
+                    pt = time.monotonic() - t_p
+                    self.pacer.done(now, why, sig)
+                    pace_stats["present_max"] = max(pace_stats.get("present_max", 0.0), pt)
+                pace_stats["passes"] = pace_stats.get("passes", 0) + 1
+                gap = now - pace_stats.get("last_pass", now)
+                pace_stats["last_pass"] = now
+                pace_stats["gap_max"] = max(pace_stats.get("gap_max", 0.0), gap)
+                if self.lsfg_debug and now - pace_stats.setdefault("t0", now) >= 1.0:
+                    self.lsfg_report(now, pace_stats)
             if now - self.fps_t >= 1.0:
                 self.fps, self.frames, self.fps_t = self.frames / (now - self.fps_t), 0, now
                 if len(self.iv_win) >= 10:
@@ -1630,7 +1735,9 @@ class App:
                     late = sum(1 for v in w if v > 1.5 * (1000.0 / max(1, a.fps)))
                     self.iv_text = "GAP AVG %.1f MAX %.0f MS  LATE %d/%d  SKIP %d" % (sum(w) / len(w), w[-1], late, len(w), self.cap.superseded if self.cap else 0)
                     if self.logger: self.logger("video %.1f fps %s" % (self.fps, self.iv_text.lower()))
-            if a.no_vsync: time.sleep(0.002)
+            if self.paced and self.mapper is None:
+                time.sleep(max(0.0, CONTROL_TICK_S - (time.monotonic() - now)))   # ~250 Hz control tick, never waits on the display
+            elif a.no_vsync: time.sleep(0.002)
             if a.quit_after and now - t_start > a.quit_after:
                 if a.dump: self.dump(a.dump)
                 self.running = False
@@ -1646,6 +1753,18 @@ class App:
         if self.cap: self.cap.close()
         sdl2.SDL_Quit()
         return 0
+
+    def lsfg_report(self, now, st):
+        """LSFG_DEBUG=1: one line a second in last-run.log, to see pacing: passes = control ticks, presents split by cause."""
+        p = self.pacer
+        print("lsfg: passes=%d presents=%d (frame=%d ui=%d heartbeat=%d) video=%.0f/s tick-gap-max=%.0f ms present-max=%.0f ms "
+              "textures=%d renderers=%d overlay-toggles=%d" % (
+              st.get("passes", 0), p.presents - st.get("p0", 0), p.new_frame_presents - st.get("f0", 0),
+              p.ui_presents - st.get("u0", 0), p.heartbeat_presents - st.get("h0", 0), self.fps,
+              st.get("gap_max", 0.0) * 1000, st.get("present_max", 0.0) * 1000, self.tex_creates, self.ren_creates,
+              self.overlay_toggles), flush=True)
+        st.clear()
+        st.update(p0=p.presents, f0=p.new_frame_presents, u0=p.ui_presents, h0=p.heartbeat_presents, t0=now, last_pass=now)
 
     def dump(self, path):
         _, w, h = self.dst_rect()

@@ -10,8 +10,19 @@
   default start keeps an empty launch option and is unchanged). `LSFG_FPS` (default 30; `off` keeps your
   Select+B mode) asks the Vita for that rate for the launch only, `LSFG_ZINK`, `LSFG_KOPPER_DRI2` and
   `LSFG_LAUNCHER` are in `vitalink.conf.example`. If `~/lsfg` is missing Vita Link starts normally.
-  `last-run.log` shows a `frame generation launcher: GL=zink ...` line. Not measured yet: how frame
-  generation looks or feels with Vita Link (present pacing is unchanged: it presents every refresh).
+  `last-run.log` shows a `frame generation launcher: GL=zink ...` line.
+- **Frame generation: vsync and present pacing (lag, 300+ fps and overlay-freeze report).** First live test:
+  the Deck showed 300+ fps and it felt laggy. The plugin's profile sets `experimental_present_mode = "mailbox"`
+  (no vsync), so Vita Link's loop ran 131-179 passes a second (60 on a normal start) and lsfg-vk interpolated
+  repeated pictures. `run-lsfg.sh` now gives lsfg-vk a private copy of the plugin's config with present mode
+  `fifo` (`LSFG_FIFO=1`, `LSFG_CONFIG`; the plugin's file is never written), optional `LSFG_MULTIPLIER`,
+  and `LSFG_PACED` / `LSFG_DEBUG`. Only when started through it, Vita Link presents on a new Vita frame or a
+  screen change only (`PresentPacer`), ticks the controls about 250 times a second independently of
+  presents, and logs `lsfg:` lines with `LSFG_DEBUG=1`. The overlay toggle touches no texture, renderer or window
+  (a test checks the counts). A normal start is unchanged. The freeze (`zink: swapchain killed` after Select+Y)
+  is not reproduced or explained yet: this removes the likely pressure; if it persists, run with `LSFG_DEBUG=1`.
+  Measured with the bench: FULL 49.2, SMOOTH 60.1, 30 FPS 30.0 delivered fps, but only 25-30 distinct frames/s
+  of the game on screen. Docs: README "Frame generation", INSTALL-DECK.md.
 - **Fix: crunchy/distorted Vita audio right after plugging the Vita in (clean after restarting Vita
   Link).** The loopback was linked while the Vita's USB audio was still starting; PipeWire logged the
   burst as `front:2c: follower delay:656 target:384 ... resync` and the loopback's rate adaption

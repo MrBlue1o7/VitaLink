@@ -25,11 +25,17 @@ conf = os.path.join(tmp, "vitalink.conf")
 open(conf, "w").write("")
 
 KEYS = ("LSFG_ZINK", "LSFG_KOPPER_DRI2", "LSFG_FPS", "LSFG_LAUNCHER", "VITALINK_FPS", "VITALINK_LSFG",
-        "MESA_LOADER_DRIVER_OVERRIDE", "GALLIUM_DRIVER", "LIBGL_KOPPER_DRI2", "LSFG_PROCESS")
+        "MESA_LOADER_DRIVER_OVERRIDE", "GALLIUM_DRIVER", "LIBGL_KOPPER_DRI2", "LSFG_PROCESS",
+        "LSFG_FIFO", "LSFG_MULTIPLIER", "LSFG_PACED", "LSFG_DEBUG", "LSFG_CONFIG", "LSFG_PRIVATE_CONFIG",
+        "VITALINK_PACED", "VITALINK_LSFG_DEBUG", "VITALINK_LSFG_INFO", "VK_LOADER_DEBUG", "MESA_DEBUG", "LIBGL_DEBUG")
+XDG = os.path.join(tmp, "xdg")                      # nothing under here unless a test makes it
+PRIV = os.path.join(tmp, "private.toml")
 
 def run(cmd, env=None, conf_text=None, launcher=fake):
     e = {k: v for k, v in os.environ.items() if k not in KEYS}
     e["VITALINK_CONF"] = conf
+    e["XDG_CONFIG_HOME"] = XDG                      # never read or write the real ~/.config/lsfg-vk
+    e["LSFG_PRIVATE_CONFIG"] = PRIV
     if launcher is not None: e["LSFG_LAUNCHER"] = launcher
     e.update(env or {})
     open(conf, "w").write(conf_text or "")
@@ -110,5 +116,99 @@ ex = open(os.path.join(HERE, "vitalink.conf.example")).read()
 check("vitalink.conf.example documents LSFG_FPS / LSFG_ZINK / LSFG_KOPPER_DRI2",
       all(k in ex for k in ("#LSFG_FPS=", "#LSFG_ZINK=", "#LSFG_KOPPER_DRI2=")))
 check("package.sh would ship it (it excludes only tests and itself)", "--exclude=tests --exclude=package.sh" in open(os.path.join(HERE, "package.sh")).read())
+
+# =============================================================================================================
+# v0.5.3: private lsfg config (fifo), multiplier override, pacing and debug switches
+# =============================================================================================================
+import hashlib
+def sha(path): return hashlib.sha256(open(path, "rb").read()).hexdigest()
+plugin_conf = os.path.join(XDG, "lsfg-vk", "conf.toml")
+os.makedirs(os.path.dirname(plugin_conf))
+PLUGIN_TEXT = """version = 1
+
+[global]
+current_profile = "decky-lsfg-vk"
+dll = "/x/Lossless.dll"
+no_fp16 = false
+
+[[game]]
+# Plugin-managed game entry (default profile)
+exe = "decky-lsfg-vk"
+multiplier = 2
+flow_scale = 0.8
+experimental_present_mode = "mailbox"
+dxvk_frame_rate = 30
+enable_zink = true
+
+[[game]]
+exe = "other-game"
+multiplier = 3
+"""
+open(plugin_conf, "w").write(PLUGIN_TEXT)
+before = sha(plugin_conf)
+
+r = run(["env"])
+m = envmap(r)
+check("fifo: LSFG_CONFIG points at the private copy", m.get("LSFG_CONFIG") == PRIV, m.get("LSFG_CONFIG"))
+priv = open(PRIV).read()
+check("fifo: mailbox replaced by fifo in the first profile", priv.count('experimental_present_mode = "fifo"') == 2 and "mailbox" not in priv, priv)
+check("fifo: a profile without the key gets it added", priv.split('exe = "other-game"')[1].count("experimental_present_mode") == 1, priv)
+check("fifo: every other setting is kept", all(x in priv for x in ('current_profile = "decky-lsfg-vk"', "flow_scale = 0.8",
+      "dxvk_frame_rate = 30", "enable_zink = true", "multiplier = 3", "multiplier = 2", 'dll = "/x/Lossless.dll"')))
+check("fifo: the plugin's own config is untouched", sha(plugin_conf) == before)
+check("fifo: info line for last-run.log", "private copy" in m.get("VITALINK_LSFG_INFO", "") and "fifo" in m["VITALINK_LSFG_INFO"], m.get("VITALINK_LSFG_INFO"))
+check("fifo: a leftover temp file is not left behind", not [f for f in os.listdir(tmp) if f.startswith("private.toml.tmp")])
+check("paced on by default: VITALINK_PACED=1, no debug", m.get("VITALINK_PACED") == "1" and "VITALINK_LSFG_DEBUG" not in m and "VK_LOADER_DEBUG" not in m, m)
+
+# rerun is idempotent and does not stack lines
+r = run(["env"]); check("fifo: rerun does not stack lines", open(PRIV).read().count('"fifo"') == 2)
+
+# multiplier override
+m = envmap(run(["env"], env={"LSFG_MULTIPLIER": "3"}))
+priv = open(PRIV).read()
+check("multiplier override applies to every profile, none duplicated", [l for l in priv.splitlines() if l.startswith("multiplier")] == ["multiplier = 3", "multiplier = 3"], priv)
+check("multiplier override says so", "multiplier 3" in m["VITALINK_LSFG_INFO"])
+m = envmap(run(["env"], env={"LSFG_MULTIPLIER": "banana"}))
+check("a bad multiplier is ignored", "multiplier = 2" in open(PRIV).read() and "multiplier banana" not in m["VITALINK_LSFG_INFO"])
+r = run(["env"], env={"LSFG_MULTIPLIER": "1"})
+check("multiplier 1 is rejected too", "ignored" in r.stderr, r.stderr)
+check("conf-file LSFG_MULTIPLIER works", "multiplier = 4" in (run(["env"], conf_text="LSFG_MULTIPLIER=4\n") and open(PRIV).read()))
+
+# LSFG_FIFO=0: plugin's config used as is
+os.remove(PRIV)
+m = envmap(run(["env"], env={"LSFG_FIFO": "0"}))
+check("LSFG_FIFO=0: no LSFG_CONFIG, no private file", "LSFG_CONFIG" not in m and not os.path.exists(PRIV), m.get("LSFG_CONFIG"))
+
+# an LSFG_CONFIG already in the environment is the source, and itself is not changed
+alt = os.path.join(tmp, "alt.toml"); open(alt, "w").write(PLUGIN_TEXT.replace("0.8", "0.5")); alt_sha = sha(alt)
+m = envmap(run(["env"], env={"LSFG_CONFIG": alt}))
+check("LSFG_CONFIG from the environment is the source", "flow_scale = 0.5" in open(PRIV).read() and m["LSFG_CONFIG"] == PRIV and sha(alt) == alt_sha)
+
+# source missing / lsfg-vk 2 style / unwritable output / same path
+os.remove(PRIV)
+m = envmap(run(["env"], env={"LSFG_CONFIG": os.path.join(tmp, "missing.toml")}))
+check("missing source: no private file, says so, command still runs", not os.path.exists(PRIV) and "not readable" in m["VITALINK_LSFG_INFO"] and m.get("LSFG_CONFIG") == os.path.join(tmp, "missing.toml"))
+v2 = os.path.join(tmp, "v2.toml"); open(v2, "w").write('version = 2\n[[profile]]\nname = "x"\nmultiplier = 2\n'); v2_sha = sha(v2)
+m = envmap(run(["env"], env={"LSFG_CONFIG": v2}))
+check("lsfg-vk 2 style config is left alone", not os.path.exists(PRIV) and "no [[game]]" in m["VITALINK_LSFG_INFO"] and sha(v2) == v2_sha)
+m = envmap(run(["env"], env={"LSFG_PRIVATE_CONFIG": os.path.join(tmp, "no-such-dir", "x.toml")}))
+check("unwritable output: falls back to the plugin's config, still runs", "could not write" in m["VITALINK_LSFG_INFO"] and m.get("LSFG_CONFIG") is None and sha(plugin_conf) == before, m.get("VITALINK_LSFG_INFO"))
+m = envmap(run(["env"], env={"LSFG_PRIVATE_CONFIG": plugin_conf}))
+check("output path equal to the plugin's file: refuses to touch it", sha(plugin_conf) == before and "not touching" in m["VITALINK_LSFG_INFO"])
+check("the plugin's file was never changed by any run above", sha(plugin_conf) == before)
+
+# pacing and debug switches
+m = envmap(run(["env"], env={"LSFG_PACED": "0"}))
+check("LSFG_PACED=0 -> VITALINK_PACED=0", m.get("VITALINK_PACED") == "0")
+m = envmap(run(["env"], conf_text="LSFG_DEBUG=1\n"))
+check("LSFG_DEBUG=1 turns on app lines and loader/Mesa logging", m.get("VITALINK_LSFG_DEBUG") == "1" and "layer" in m.get("VK_LOADER_DEBUG", "") and m.get("MESA_DEBUG") == "1", m)
+m = envmap(run(["env"], env={"LSFG_DEBUG": "0"}))
+check("LSFG_DEBUG=0 leaves logging alone", "VITALINK_LSFG_DEBUG" not in m and "VK_LOADER_DEBUG" not in m)
+
+# the plain launcher never gets any of it: run-lsfg.sh is the only place these are set
+check("run-vitalink.sh knows nothing about frame generation (feature is off unless run-lsfg.sh is used)",
+      "LSFG" not in open(os.path.join(HERE, "run-vitalink.sh")).read())
+ex = open(os.path.join(HERE, "vitalink.conf.example")).read()
+check("conf example documents the new settings", all(k in ex for k in ("#LSFG_FIFO=", "#LSFG_MULTIPLIER=", "#LSFG_PACED=", "#LSFG_DEBUG=")))
 
 print("OK: %d checks" % len(ok))

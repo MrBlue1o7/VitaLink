@@ -102,6 +102,16 @@ MOUSE=touch
 #LSFG_KOPPER_DRI2=1   1 = LIBGL_KOPPER_DRI2=1, the usual Zink-under-gamescope workaround; 0 = off
 #LSFG_FPS=30          video rate asked of the Vita for this launch: 30, 60 or off. 30 + 2x frame generation
 #                     = 60 on the Deck's 60 Hz screen. off = use your remembered Select+B mode.
+#LSFG_FIFO=1          1 = give lsfg-vk a PRIVATE copy of the plugin's config (.lsfg-vk.private.toml next to the app)
+#                     with present mode fifo/vsync. The plugin's mailbox mode removes vsync: the loop ran 150+ times a
+#                     second and frame generation fed on duplicate frames (300+ fps shown, laggy). The plugin's own
+#                     config is only read, never changed. 0 = use the plugin's config as is.
+#LSFG_MULTIPLIER=     optional whole number (2-9) that replaces the plugin's multiplier in the private copy; empty =
+#                     the plugin's value. 2 with LSFG_FPS=30 = 60 fps on the Deck's screen.
+#LSFG_PACED=1         1 = draw and present only when a new Vita frame arrived or the screen changed (overlay, text),
+#                     with the controls ticking on their own (about 250 a second). 0 = present every pass.
+#LSFG_DEBUG=0         1 = one "lsfg:" line a second in last-run.log (control ticks, presents by cause, longest gap)
+#                     plus Vulkan loader / Mesa logging. For one test run only, the log gets big.
 #LSFG_LAUNCHER=       the Decky script to run (default ~/lsfg)
 # The multiplier, flow scale and profile come from the Decky LSFG-VK plugin. With frame generation active,
 # last-run.log has a "frame generation launcher:" line (GL=zink ...) and "lsfg-vk:" lines.
