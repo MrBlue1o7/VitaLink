@@ -7,3 +7,4 @@ out/
 .vita-screen-off
 deck/mappings/
 deck/.active-mapping
+.mirror-worker.pid

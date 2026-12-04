@@ -61,6 +61,12 @@ jobs:
         working-directory: deck
         run: python3 tests/test_mirror.py
 
+      - name: Mirror mode inside Vita Link (worker, switching order, Game Mode stop paths)
+        working-directory: deck
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: python3 tests/test_mirror_mode.py
+
       - name: Mirror pipeline dry run (test pattern, no USB, no window)
         working-directory: deck
         run: python3 vitalink_mirror.py --dry-run --headless --source test --duration 1
@@ -81,10 +87,23 @@ jobs:
           grep -q '^PROFILE=shooter' "$HOME/VitaLink/vitalink.conf" || (echo "PROFILE lost" && exit 1)
           grep -q '^CONTROLS=' "$HOME/VitaLink/vitalink.conf" || (echo "CONTROLS not added" && exit 1)
           test -x "$HOME/.local/share/applications/vitalink.desktop"
-          test -x "$HOME/.local/share/applications/vitalink-mirror.desktop"
+          test ! -e "$HOME/.local/share/applications/vitalink-mirror.desktop"
+          test -f "$HOME/VitaLink/vitalink_mirror_mode.py"
           python3 "$HOME/VitaLink/vitalink_app.py" --print-map > /dev/null
           python3 "$HOME/VitaLink/vitalink_app.py" --doctor > /dev/null || true
           test -f "$HOME/VitaLink/vitalink_doctor.py"
+
+      - name: Installer removes only its own old Mirror menu entry
+        run: |
+          export HOME="$(mktemp -d)"
+          A="$HOME/.local/share/applications"; mkdir -p "$A"
+          printf 'Exec=python3 "%s/VitaLink-next/vitalink_mirror.py"\n' "$HOME" > "$A/vitalink-mirror-VitaLink-next.desktop"
+          printf 'Exec=python3 "%s/VitaLink/vitalink_mirror.py"\n' "$HOME" > "$A/vitalink-mirror.desktop"
+          VITALINK_DEST="$HOME/VitaLink-next" ./deck/install-deck.sh
+          test ! -e "$A/vitalink-mirror-VitaLink-next.desktop"
+          test -e "$A/vitalink-mirror.desktop"
+          test -x "$A/vitalink-VitaLink-next.desktop"
+          test ! -e "$HOME/VitaLink-next/vitalink-mirror.desktop.in"
 
       - name: Release archive builds
         run: ./deck/package.sh

@@ -3,6 +3,18 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Mirror is now a mode inside Vita Link** (Deck screen on the Vita), built for Steam Game Mode.
+  View/Select + R1 (F9 on a keyboard; R1 is not sent to the Vita while View is held) releases the Vita
+  (audio loopback off, NEUTRAL, controls closed, UVC capture stopped), starts a headless worker as the
+  systemd user unit `vitalink-mirror` (outside Steam's process tree), and closes Vita Link's window so a
+  game can be launched. The worker captures gamescope's PipeWire screen stream (`MIRROR_SOURCE`, default
+  `pipewire`; falls back to a test pattern with the reason in `mirror-worker.log`) and turns the Vita's
+  buttons/sticks into a virtual gamepad. It stops on View + R1 in Vita Link (shown on the "Mirror is on"
+  screen when Vita Link is opened again), on SELECT + START held 2 s on the Vita, or 3 s after the Vita
+  stops taking frames; `systemctl --user stop` (SIGTERM) puts the interface back to alt 0 and removes the
+  pad. `START_MODE=mirror` / `--mode mirror` start straight into Mirror. The separate "Vita Link Mirror
+  (Experimental)" menu entry is gone; the installer removes only the one its own copy created.
+  Needs the `VITALINK_MIRROR=1` plugin build (vita-plugin d5e9b65).
 - **Fix: the Vita's audio kept playing on the Deck after closing Vita Link from Steam (Game Mode).** Steam
   ends a game by killing its whole process tree, which also killed the helper meant to unload the audio
   loopback when Vita Link dies. The helper now runs as a transient `systemd --user` unit outside Steam's

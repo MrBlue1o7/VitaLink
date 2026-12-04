@@ -32,7 +32,7 @@ if ! grep -q '^VITA_SCREEN=' "$DEST/vitalink.conf"; then
   { echo; sed -n '/^# ---- v0.4.3 Vita screen/,/^VITA_SCREEN=/p' "$DEST/vitalink.conf.example"; } >> "$DEST/vitalink.conf"
   echo "Added the v0.4.3 Vita screen setting to vitalink.conf (VITA_SCREEN=auto)"
 fi
-chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" "$DEST/vitalink_mapping.py" "$DEST/vitalink_mapper.py" "$DEST/vitalink_mirror.py"
+chmod +x "$DEST/run-vitalink.sh" "$DEST/install-deck.sh" "$DEST/vitalink_app.py" "$DEST/vitalink_audio.py" "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" "$DEST/vitalink_mapping.py" "$DEST/vitalink_mapper.py" "$DEST/vitalink_mirror.py" "$DEST/vitalink_mirror_mode.py"
 mkdir -p "$HOME/.local/share/applications"
 if [ "$DEST" = "$HOME/VitaLink" ]; then
   DESKTOP="$HOME/.local/share/applications/vitalink.desktop"; LABEL="Vita Link"
@@ -41,16 +41,18 @@ else   # side-by-side copy: its own menu entry, never the main one
 fi
 sed -e "s|@DEST@|$DEST|g" -e "s|^Name=Vita Link\$|Name=$LABEL|" "$DEST/vitalink.desktop.in" > "$DESKTOP"
 chmod +x "$DESKTOP"
+# v0.5.3: Mirror is a mode inside Vita Link (View+R1), no separate menu entry any more.
+# Remove only the Mirror entry this copy created earlier (never another copy's).
 if [ "$DEST" = "$HOME/VitaLink" ]; then
-  MIRROR_DESKTOP="$HOME/.local/share/applications/vitalink-mirror.desktop"
-  MIRROR_LABEL="Vita Link Mirror (Experimental)"
+  OLD_MIRROR_DESKTOP="$HOME/.local/share/applications/vitalink-mirror.desktop"
 else
-  MIRROR_DESKTOP="$HOME/.local/share/applications/vitalink-mirror-$(basename "$DEST").desktop"
-  MIRROR_LABEL="Vita Link Mirror (Experimental, $(basename "$DEST"))"
+  OLD_MIRROR_DESKTOP="$HOME/.local/share/applications/vitalink-mirror-$(basename "$DEST").desktop"
 fi
-sed -e "s|@DEST@|$DEST|g" -e "s|^Name=Vita Link Mirror (Experimental)\$|Name=$MIRROR_LABEL|" "$DEST/vitalink-mirror.desktop.in" > "$MIRROR_DESKTOP"
-chmod +x "$MIRROR_DESKTOP"
-echo "Installed to $DEST and added '$LABEL' and '$MIRROR_LABEL' to the app menu."
+if [ -f "$OLD_MIRROR_DESKTOP" ] && grep -q "$DEST/" "$OLD_MIRROR_DESKTOP"; then
+  rm -f "$OLD_MIRROR_DESKTOP"; echo "Removed the old separate Mirror menu entry ($OLD_MIRROR_DESKTOP)"
+fi
+rm -f "$DEST/vitalink-mirror.desktop.in"
+echo "Installed to $DEST and added '$LABEL' to the app menu (Mirror: View+R1 inside Vita Link)."
 echo "== Checks"
 python3 -c "import sys; sys.path.insert(0, '$DEST/vendor'); import warnings; warnings.filterwarnings('ignore'); import sdl2; v=sdl2.SDL_version(); sdl2.SDL_GetVersion(v); print('SDL', v.major, v.minor, v.patch, 'OK')"
 found=""

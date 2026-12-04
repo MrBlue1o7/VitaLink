@@ -13,7 +13,7 @@
 #   python3 vitalink_mirror.py                       # window with preview, 480x272 @ 30
 #   python3 vitalink_mirror.py --source test          # no compositor needed, shows a test pattern
 #   python3 vitalink_mirror.py --dry-run --duration 5 # exercise the whole pipeline, send nothing
-import argparse, ctypes, errno, os, struct, subprocess, sys, threading, time, zlib
+import argparse, ctypes, errno, os, signal, struct, subprocess, sys, threading, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vendor"))
@@ -176,22 +176,39 @@ class TestPattern(Source):
         return frame
 
 
-class FFmpeg(Source):
-    """ffmpeg does capture, scaling and RGB565 conversion, so this process never touches a pixel."""
+class ProcessSource(Source):
+    """A helper process (ffmpeg, gst-launch) writes raw RGB565 frames to its stdout. With
+    first_frame_s, the first frame must arrive in time or the source counts as failed (a
+    PipeWire stream that does not exist just waits forever)."""
 
-    def __init__(self, executable, width, height, fps, args, filters, name, detail=""):
+    def __init__(self, cmd, width, height, fps, name, detail="", first_frame_s=0):
         super().__init__(width, height, fps)
         self.name, self.detail = name, detail
-        cmd = [executable, "-hide_banner", "-loglevel", "error", "-nostdin"]
-        cmd += args
-        if filters:
-            cmd += ["-vf", filters]
-        cmd += ["-r", str(fps), "-pix_fmt", "rgb565le", "-f", "rawvideo", "pipe:1"]
         self.command = cmd
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.first = None
+        try:
+            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        except OSError as exc:
+            raise MirrorError("error", "%s could not start: %s" % (cmd[0], exc))
         time.sleep(0.15)
         if self.proc.poll() is not None:
-            raise MirrorError("error", "ffmpeg exited immediately (%s)" % " ".join(cmd))
+            raise MirrorError("error", "%s exited immediately (%s)" % (os.path.basename(cmd[0]), " ".join(cmd)))
+        if first_frame_s:
+            import select
+            end = time.monotonic() + first_frame_s
+            while True:
+                left = end - time.monotonic()
+                ready = select.select([self.proc.stdout], [], [], max(0, left))[0] if left > 0 else []
+                if ready:
+                    try:
+                        self.first = self._read_exact()
+                    except EOFError:
+                        self.close()
+                        raise MirrorError("error", "%s ended before the first frame" % name)
+                    break
+                if left <= 0 or self.proc.poll() is not None:
+                    self.close()
+                    raise MirrorError("error", "%s: no frame within %.0f s" % (name, first_frame_s))
 
     def _read_exact(self):
         """A pipe returns short reads, so keep asking until a whole frame has arrived."""
@@ -205,6 +222,9 @@ class FFmpeg(Source):
         return b"".join(parts)
 
     def read(self):
+        if self.first is not None:
+            frame, self.first = self.first, None
+            return frame
         return self._read_exact()
 
     def close(self):
@@ -218,9 +238,46 @@ class FFmpeg(Source):
                 pass
 
 
+class FFmpeg(ProcessSource):
+    """ffmpeg does capture, scaling and RGB565 conversion, so this process never touches a pixel."""
+
+    def __init__(self, executable, width, height, fps, args, filters, name, detail=""):
+        cmd = [executable, "-hide_banner", "-loglevel", "error", "-nostdin"]
+        cmd += args
+        if filters:
+            cmd += ["-vf", filters]
+        cmd += ["-r", str(fps), "-pix_fmt", "rgb565le", "-f", "rawvideo", "pipe:1"]
+        super().__init__(cmd, width, height, fps, name, detail)
+
+
+def pipewire_command(executable, width, height, fps, target="gamescope"):
+    """Steam Game Mode: gamescope publishes the composited screen as the PipeWire video node
+    "gamescope". GStreamer reads it (no /dev/dri rights, no X11) and outputs RGB16, which is
+    RGB565 in native (little-endian) order, the same bytes as ffmpeg's rgb565le."""
+    return [executable, "-q", "pipewiresrc", "target-object=%s" % target, "do-timestamp=true", "!",
+            "videoconvert", "!", "videoscale", "!", "videorate", "!",
+            "video/x-raw,format=RGB16,width=%d,height=%d,framerate=%d/1" % (width, height, fps), "!",
+            "fdsink", "fd=1", "sync=false"]
+
+
+def _pipewire_source(width, height, fps):
+    gst = os.environ.get("MIRROR_GST", "") or shutil_which("gst-launch-1.0")
+    if not gst:
+        raise MirrorError("error", "gst-launch-1.0 not found")
+    target = os.environ.get("MIRROR_PW_TARGET", "gamescope")
+    return ProcessSource(pipewire_command(gst, width, height, fps, target), width, height, fps, "pipewire",
+                         "PipeWire node %s (Game Mode screen), %dx%d" % (target, width, height),
+                         first_frame_s=float(os.environ.get("MIRROR_FIRST_FRAME_S", "5")))
+
+
 def open_source(mode, width, height, fps, display=":0"):
     """(source, notes). Falls back to the test pattern with the reason kept for the UI."""
     notes = []
+    if mode in ("auto", "pipewire"):
+        try:
+            return _pipewire_source(width, height, fps), notes
+        except MirrorError as exc:
+            notes.append("pipewire: %s" % exc)
     have_ffmpeg = bool(os.environ.get("MIRROR_FFMPEG")) or bool(shutil_which("ffmpeg"))
     ffmpeg = os.environ.get("MIRROR_FFMPEG", "ffmpeg")
     if mode in ("auto", "kmsgrab"):
@@ -239,7 +296,7 @@ def open_source(mode, width, height, fps, display=":0"):
                 return _ffmpeg_source(ffmpeg, "x11grab", width, height, fps, display), notes
             except MirrorError as exc:
                 notes.append("x11grab: %s" % exc)
-    if mode not in ("auto", "test", "kmsgrab", "x11grab"):
+    if mode not in ("auto", "test", "pipewire", "kmsgrab", "x11grab"):
         notes.append("unknown source %r" % mode)
     return TestPattern(width, height, fps), notes
 
@@ -768,6 +825,21 @@ def statuses(vita=None, plugin=None, source=None, pad=None):
     ]
 
 
+UNPLUG_S = 3.0            # worker: this long without a successful frame write = Vita gone
+VITA_STOP_BUTTONS = 0x1 | 0x8   # SceCtrl SELECT | START
+VITA_STOP_HOLD_S = 2.0
+
+
+def vita_stop_held(state, now, hold):
+    """True once the Vita has held SELECT+START for VITA_STOP_HOLD_S (hold keeps the start time)."""
+    pressed = bool(state) and (state.get("buttons", 0) & VITA_STOP_BUTTONS) == VITA_STOP_BUTTONS
+    if not pressed:
+        hold.pop("t", None)
+        return False
+    hold.setdefault("t", now)
+    return now - hold["t"] >= VITA_STOP_HOLD_S
+
+
 def run(args):
     log = (lambda message: print(message, flush=True))
     source_state = {"ok": None, "detail": "starting", "hint": ""}
@@ -795,6 +867,8 @@ def run(args):
         source_state = {"ok": True, "detail": "%s, %dx%d @ %d" % (source.name, args.width, args.height, args.fps),
                         "hint": notes[0] if notes else ""}
         log("mirror: capture %s (%s)" % (source.name, source.detail))
+        for note in notes:
+            log("mirror: capture fallback: %s" % note)
 
         if not args.no_pad:
             try:
@@ -821,6 +895,8 @@ def run(args):
 
         next_stats = next_log = time.monotonic() + 0.5
         frame = None
+        write_fail_since = None
+        hold = {}
         while True:
             now = time.monotonic()
             if ui is not None and not ui.poll():
@@ -833,9 +909,20 @@ def run(args):
                 source_state = {"ok": False, "detail": "capture ended", "hint": "restart the capture"}
                 break
             if frame:
-                link.send_frame(frame, frame_id)
-                stats.frame(time.monotonic(), len(frame))
-                frame_id = (frame_id + 1) & 0xFFFF
+                try:
+                    link.send_frame(frame, frame_id)
+                    write_fail_since = None
+                except Exception as exc:          # USBError / MirrorError: Vita unplugged or link down
+                    write_fail_since = write_fail_since or now
+                    message = str(exc)[:48]
+                    if args.exit_on_unplug and now - write_fail_since > UNPLUG_S:
+                        log("mirror: the Vita stopped taking frames for %.0f s (%s): stopping" % (UNPLUG_S, exc))
+                        code = 3
+                        break
+                    time.sleep(0.05)
+                else:
+                    stats.frame(time.monotonic(), len(frame))
+                    frame_id = (frame_id + 1) & 0xFFFF
             if now >= next_input and not isinstance(link, NullLink):
                 next_input = now + args.input_ms / 1000.0
                 try:
@@ -846,6 +933,9 @@ def run(args):
                     message = str(exc)[:48]
                 if input_state is not None and pad is not None:
                     pad.apply(input_state)
+                if args.exit_on_unplug and vita_stop_held(input_state, now, hold):
+                    log("mirror: SELECT+START held on the Vita: stopping")
+                    break
             if now >= next_stats:
                 next_stats = now + 0.5
                 stats.update(link, input_state, frame_id)
@@ -895,7 +985,7 @@ def main(argv=None):
     parser.add_argument("--size", default="480x272", help="frame size sent to the Vita (default 480x272)")
     parser.add_argument("--fps", type=int, default=30, help="frames per second (default 30)")
     parser.add_argument("--chunks", type=int, default=8, help="protocol chunks per frame (default 8)")
-    parser.add_argument("--source", default="auto", choices=("auto", "kmsgrab", "x11grab", "test"),
+    parser.add_argument("--source", default="auto", choices=("auto", "pipewire", "kmsgrab", "x11grab", "test"),
                         help="where the screen comes from; falls back to a test pattern")
     parser.add_argument("--display", default=os.environ.get("DISPLAY", ":0"), help="X11 display for x11grab")
     parser.add_argument("--input-ms", type=int, default=20, help="how often to read the Vita's controls")
@@ -905,6 +995,8 @@ def main(argv=None):
     parser.add_argument("--fullscreen", action="store_true")
     parser.add_argument("--headless", action="store_true", help="no window at all (for Steam shortcuts)")
     parser.add_argument("--dry-run", action="store_true", help="run the pipeline without USB")
+    parser.add_argument("--exit-on-unplug", action="store_true",
+                        help="worker mode: stop when the Vita is gone or holds SELECT+START for 2 s")
     parser.add_argument("--duration", type=float, default=0, help="stop after this many seconds")
     args = parser.parse_args(argv)
     try:
@@ -914,6 +1006,11 @@ def main(argv=None):
         parser.error("--size must look like 480x272 (64..960 x 64..544)")
     args.width, args.height = size
     args.preview = args.preview == "on"
+
+    def on_signal(signum, frame):
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
     try:
         return run(args)
     except MirrorError as exc:

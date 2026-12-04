@@ -1,6 +1,10 @@
 # Mirror inside Vita Link: design (for review, not implemented)
 
-Status: proposal, 2026-12-03. Nothing here is built yet. Avrey reviews first.
+Status: 2026-12-03, phase 1 built for Game Mode (Avrey chose Game Mode first and approved View+R1):
+`deck/vitalink_mirror_mode.py` (worker as systemd user unit `vitalink-mirror`), the mode switch in
+`vitalink_app.py`, PipeWire (gamescope) capture in `vitalink_mirror.py`. Still drawn by the plugin
+(no VPK yet). The single `VitaUsb` owner from section 3 was not needed: the app releases everything
+before the worker claims interface 4, and reclaims it only after the worker has stopped.
 
 Avrey's ask: Mirror should be **an option inside the Vita Link Deck app**, not a separate
 program with its own menu entry, and probably needs **a Vita-side app (VPK)** for the

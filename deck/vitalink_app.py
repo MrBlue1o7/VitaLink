@@ -25,6 +25,7 @@ import warnings; warnings.filterwarnings("ignore", message="Using SDL2 binaries"
 import sdl2
 sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
+from vitalink_mirror_mode import MirrorWorker
 import vitalink_usbinput as usbin
 import vitalink_mapping as vmap
 
@@ -888,6 +889,12 @@ class App:
         self.prev_named = {}
         self.exit_hold_t = None
         self.running = True
+        # v0.5.3 Mirror mode: a detached worker owns the Vita's USB while it runs (see vitalink_mirror_mode)
+        self.mirror = MirrorWorker(HERE, log=(self.logger or (lambda m: print(m, flush=True))),
+                                   source=getattr(a, "mirror_source", "pipewire"))
+        self.mirror_on = False          # True while the worker runs and this app keeps its hands off USB
+        self.mirror_exit_at = None      # window closes back to Steam at this time after Mirror starts
+        self.mirror_next_check = 0.0
         self.fps, self.frames, self.fps_t, self.age_ms = 0.0, 0, time.monotonic(), None
         self.iv_last, self.iv_win, self.iv_text = None, [], ""
         self.toast, self.toast_until, self.tex, self.tex_size = "", 0.0, None, None
@@ -1122,6 +1129,7 @@ class App:
             elif k == sdl2.SDLK_F5: self.open_mapper(now)
             elif k == sdl2.SDLK_F6: self.toggle_touchscreen(now)
             elif k == sdl2.SDLK_F7: self.open_doctor(now)
+            elif k == sdl2.SDLK_F9: self.toggle_mirror(now)
             else:
                 self.keys.add(k)
                 if k in KEYMAP: self.tap(KEYMAP[k], now)
@@ -1196,6 +1204,7 @@ class App:
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_UP): self.open_mapper(now); self.sel_combo = True; return {}
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_LEFT): self.toggle_touchscreen(now); self.sel_combo = True
                 if edge(sdl2.SDL_CONTROLLER_BUTTON_DPAD_RIGHT): self.open_doctor(now); self.sel_combo = True
+                if edge(sdl2.SDL_CONTROLLER_BUTTON_RIGHTSHOULDER): self.toggle_mirror(now); self.sel_combo = True
                 if gb(sdl2.SDL_CONTROLLER_BUTTON_START):
                     self.sel_combo = True
                     self.exit_hold_t = self.exit_hold_t or now
@@ -1205,7 +1214,7 @@ class App:
             else:
                 if self.sel_down_t is not None and not self.sel_combo: self.tap("select", now)
                 self.sel_down_t, self.exit_hold_t = None, None
-            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT", "DPAD_RIGHT")
+            combo_names = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT", "DPAD_RIGHT", "RB")
             for name, targets in self.mapping.items():
                 src = PAD_NAMES[name]
                 if isinstance(src, str):
@@ -1310,6 +1319,7 @@ class App:
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
+                 "MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)",
                  self.screen.hud(),
                  self.input_line[:64] or "SENT --",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F3 F4 F11 ESC)"]
@@ -1343,6 +1353,93 @@ class App:
         else: return
         w = ctypes.c_int(); sdl2.SDL_GetRendererOutputSize(self.ren, ctypes.byref(w), None)
         draw_text(self.ren, w.value - len(msg) * 8 - 12, 10, msg, 2, (255, 140, 100))
+
+    # ------------------------------------------------------------ v0.5.3 Mirror mode
+    def make_audio(self):
+        say = self.logger or (lambda m: print(m, flush=True))
+        return AudioRoute(os.path.join(HERE, ".audio-loopback.state"), self.a.audio_latency, enabled=self.a.audio, log=say)
+
+    def release_vita(self):
+        """Everything this app holds on the Vita, released in the order the plugin needs before
+        alt 1: audio loopback off, panel back to default, NEUTRAL + controls closed, UVC idle."""
+        try: self.audio.stop()
+        except Exception: pass
+        self.screen.close()
+        self.controls.stop()
+        if self.cap is not None:
+            try: self.cap.close()
+            except Exception: pass
+            self.cap = None
+        self.have_frame = False
+
+    def toggle_mirror(self, now):
+        """View/Select + R1, F9: Mirror on (worker starts, window closes back to Steam) or off."""
+        if self.mirror_on: self.stop_mirror(now)
+        else: self.start_mirror(now)
+
+    def start_mirror(self, now):
+        if self.mapper is not None:
+            return
+        self.doctor = None
+        self.release_vita()
+        time.sleep(0.3)                        # UVC stream idle and NEUTRAL delivered before alt 1
+        if self.mirror.start():
+            self.mirror_on = True
+            self.mirror_next_check = now + 3.0
+            self.toast = "MIRROR ON - VITA LINK CLOSES, LAUNCH A GAME"
+            self.toast_until = now + 3
+            if not getattr(self.a, "mirror_stay", False):
+                self.mirror_exit_at = now + 2.5
+            if self.logger: self.logger("mirror: on (source %s)" % self.mirror.source)
+        else:
+            self.toast = ("MIRROR FAILED: %s" % self.mirror.last_error)[:56].upper()
+            self.toast_until = now + 5
+            self.resume_normal(now)
+
+    def stop_mirror(self, now):
+        self.mirror_exit_at = None
+        if not self.mirror.stop():
+            self.toast, self.toast_until = "MIRROR DID NOT STOP - SEE mirror-worker.log", now + 5
+            return
+        self.mirror_on = False
+        self.toast, self.toast_until = "MIRROR OFF - BACK TO VITA LINK", now + 3
+        self.resume_normal(now)
+
+    def resume_normal(self, now):
+        self.controls.next_try = 0.0           # reclaim USB controls on the next tick
+        self.next_cap_try = 0.0
+        self.audio = self.make_audio().start()
+
+    def mirror_tick(self, now):
+        """While Mirror runs: notice the worker ending by itself (Vita unplugged, SELECT+START on
+        the Vita) and go back to normal; close the window when it is time."""
+        if self.mirror_exit_at is not None and now >= self.mirror_exit_at:
+            self.mirror_exit_at = None
+            self.running = False
+            return
+        if now >= self.mirror_next_check:
+            self.mirror_next_check = now + 2.0
+            if not self.mirror.running():
+                self.mirror_on = False
+                self.toast, self.toast_until = "MIRROR ENDED - BACK TO VITA LINK", now + 3
+                self.resume_normal(now)
+
+    def render_mirror(self, now):
+        sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 255)
+        sdl2.SDL_RenderClear(self.ren)
+        _, w, h = self.dst_rect()
+        lines = [("MIRROR IS ON: DECK SCREEN -> VITA", (120, 255, 160)),
+                 ("", None),
+                 ("SELECT+R1 (F9)  STOP MIRROR, BACK TO VITA LINK", (230, 230, 230)),
+                 ("HOLD SELECT+START  CLOSE, MIRROR KEEPS RUNNING", (230, 230, 230)),
+                 ("ON THE VITA: HOLD SELECT+START 2 S = STOP", (180, 180, 180)),
+                 ("LOG: mirror-worker.log", (140, 140, 140))]
+        y = max(10, h // 2 - len(lines) * 18)
+        for text, col in lines:
+            if text: draw_text(self.ren, max(10, w // 2 - len(text) * 6), y, text, 3, col)
+            y += 36
+        if now < self.toast_until:
+            draw_text(self.ren, max(10, w // 2 - len(self.toast) * 6), h - 58, self.toast, 3, (120, 255, 160))
 
     def render(self, now):
         sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 255)
@@ -1394,9 +1491,15 @@ class App:
         def say(m):   # a closed pipe (Steam killed tee first) must never stop the cleanup
             try: print(m, flush=True)
             except (OSError, ValueError): pass
-        self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
-                                log=(self.logger or say)).start()
-        atexit.register(self.audio.stop)
+        self.mirror_on = self.mirror.running()     # Mirror left running by an earlier Vita Link
+        if self.mirror_on:
+            print("mirror: worker is running; USB, video and audio stay untouched until Mirror is stopped", flush=True)
+            self.mirror_next_check = time.monotonic() + 2.0
+            self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=False, log=(self.logger or say))
+        else:
+            self.audio = AudioRoute(os.path.join(HERE, ".audio-loopback.state"), a.audio_latency, enabled=a.audio,
+                                    log=(self.logger or say)).start()
+        atexit.register(lambda: self.audio.stop())   # self.audio is replaced when Mirror stops
         def on_signal(signum, frame):
             # v0.5.2: unload the Vita audio first - Steam may SIGKILL us soon after SIGTERM
             try: self.audio.stop()
@@ -1425,6 +1528,17 @@ class App:
                 sdl2.SDL_PushEvent(ctypes.byref(te))
             while sdl2.SDL_PollEvent(ctypes.byref(ev)):
                 self.handle_event(ev, now)
+            if not self.mirror_on and getattr(self.a, "start_mode", "normal") == "mirror" and not getattr(self, "start_mode_done", False):
+                self.start_mode_done = True        # START_MODE=mirror / --mode mirror: straight into Mirror
+                self.start_mirror(now)
+            self.start_mode_done = True
+            if self.mirror_on:                     # the worker owns the Vita: no capture, no controls
+                self.build_desired(now)            # only for the Select combos (R1 = stop, Start = exit)
+                self.mirror_tick(now)
+                self.render_mirror(now)
+                sdl2.SDL_RenderPresent(self.ren)
+                time.sleep(0.016)
+                continue
             self.try_open_capture()
             self.pump_video()
             if self.mapper is not None:   # v0.5 visual mapper: nothing reaches the Vita while it is open
@@ -1490,6 +1604,8 @@ def main():
     ap.add_argument("--log-file", default=os.path.join(HERE, "vitalink.log"))
     ap.add_argument("--print-map", action="store_true", help="show the button mapping and exit")
     ap.add_argument("--mapping", help="visual-mapper profile name in mappings/ (default: the last one saved; MAPPING=off in vitalink.conf = old PROFILE/MAP_*)")
+    ap.add_argument("--mode", choices=("normal", "mirror"), default=None, help="mirror: start straight into Mirror (Deck screen on the Vita); conf START_MODE")
+    ap.add_argument("--mirror-stay", action="store_true", default=None, help="keep the window open after Mirror starts (Desktop Mode); conf MIRROR_STAY=1")
     ap.add_argument("--mapper", action="store_true", help="open the visual control mapper at start (in the app: View+D-pad Up or F5)")
     ap.add_argument("--touchscreen", choices=("front", "rear"), default=None, help="what the Deck touchscreen drives on the Vita (View+D-pad Left / F6 toggles)")
     ap.add_argument("--mouse", choices=("touch", "right-stick"), default=None, help="mouse/trackpad cursor: touch (default) or Vita right stick")
@@ -1536,6 +1652,11 @@ def main():
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")
     a.trace_input = a.trace_input or yes("TRACE_INPUT") or os.environ.get("VITALINK_TRACE_INPUT", "") in ("1", "yes", "on")
+    a.start_mode = (a.mode or a.conf.get("START_MODE", "normal")).strip().lower()
+    if a.start_mode not in ("normal", "mirror"): a.start_mode = "normal"
+    a.mirror_stay = bool(a.mirror_stay) or a.conf.get("MIRROR_STAY", "").strip().lower() in ("1", "yes", "on", "true")
+    a.mirror_source = a.conf.get("MIRROR_SOURCE", "pipewire").strip().lower() or "pipewire"
+    if a.mirror_source not in ("auto", "pipewire", "kmsgrab", "x11grab", "test"): a.mirror_source = "pipewire"
     a.vita_screen = (a.vita_screen or a.conf.get("VITA_SCREEN", "auto")).strip().lower()
     if a.vita_screen not in ("auto", "on", "off"):
         print("vitalink.conf: VITA_SCREEN=%s is not auto/on/off, using auto" % a.vita_screen, flush=True); a.vita_screen = "auto"
@@ -1587,7 +1708,7 @@ def main():
         for name in PAD_NAMES:
             if name in mapping:
                 print("  %-10s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s %d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in mapping[name]) or "none"))
-        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, Select+Up mapper, Select+Left touchscreen front/rear, hold Select+Start exit")
+        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, Select+Up mapper, Select+Left touchscreen front/rear, Select+R1 Mirror, hold Select+Start exit")
         for p in problems: print("problem:", p)
         print("sticks: %d Hz, step %d, deadzone %.2f%s" % (a.stick_hz, a.stick_step, a.deadzone, "  (Wi-Fi saver)" if a.wifi_saver else ""))
         return 1 if problems else 0

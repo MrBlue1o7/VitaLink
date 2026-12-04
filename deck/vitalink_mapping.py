@@ -65,7 +65,7 @@ DECK_LABELS = {"A": "A", "B": "B", "X": "X", "Y": "Y", "LB": "L1", "RB": "R1", "
                "DPAD_LEFT": "D-pad Left", "DPAD_RIGHT": "D-pad Right", "PADDLE1": "R4", "PADDLE2": "L4",
                "PADDLE3": "R5", "PADDLE4": "L5", "LEFT_STICK": "Left stick", "RIGHT_STICK": "Right stick"}
 # Deck controls that the View(Select)+X hotkeys swallow while View is held (vitalink_app combo_names).
-SELECT_COMBO_SHADOWED = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT")
+SELECT_COMBO_SHADOWED = ("X", "Y", "A", "B", "START", "DPAD_DOWN", "DPAD_UP", "DPAD_LEFT", "RB")
 KEY_PREFIX = "KEY:"   # keyboard sources, e.g. "KEY:Space" (SDL key names)
 
 

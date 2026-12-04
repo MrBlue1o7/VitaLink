@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""v0.5.3: Mirror as a mode inside Vita Link (Game Mode worker), from deck/:
+SDL_VIDEODRIVER=dummy python3 tests/test_mirror_mode.py"""
+import argparse, os, signal, subprocess, sys, tempfile, time, types
+sys.path.insert(0, os.getcwd()); sys.path.insert(0, os.path.join(os.getcwd(), "vendor"))
+import warnings; warnings.filterwarnings("ignore")
+import vitalink_mirror as vm
+import vitalink_mirror_mode as mm
+import vitalink_mapping as vmap
+
+ok = []
+def check(name, cond, info=""):
+    if not cond:
+        print("FAIL", name, info); sys.exit(1)
+    ok.append(name)
+
+# ---------------------------------------------------------------- 1. worker over systemd-run (faked)
+calls = []
+active = {"on": False}
+def fake_run(args, **kw):
+    calls.append(list(args))
+    rc = 0
+    if args[:3] == ["systemctl", "--user", "is-active"]: rc = 0 if active["on"] else 3
+    if args[0] == "systemd-run": active["on"] = True
+    if args[:3] == ["systemctl", "--user", "stop"]: active["on"] = False
+    return types.SimpleNamespace(returncode=rc, stderr=b"")
+tmp = tempfile.mkdtemp()
+w = mm.MirrorWorker(tmp, python="/usr/bin/python3", run=fake_run, which=lambda n: "/usr/bin/" + n)
+check("not running at first", not w.running())
+check("start ok", w.start())
+sr = [c for c in calls if c[0] == "systemd-run"]
+check("one systemd-run", len(sr) == 1, sr)
+c = sr[0]
+check("fixed unit name (never two workers)", c[c.index("--unit") + 1] == mm.UNIT == "vitalink-mirror")
+check("--user and --collect (nothing left behind)", "--user" in c and "--collect" in c)
+check("clean stop signal is SIGTERM", "--property=KillSignal=SIGTERM" in c)
+check("worker runs headless with exit-on-unplug", "--headless" in c and "--exit-on-unplug" in c)
+check("Game Mode capture source by default", c[c.index("--source") + 1] == "pipewire")
+check("worker script path", os.path.join(tmp, "vitalink_mirror.py") in c)
+check("log goes to mirror-worker.log", any("mirror-worker.log" in x for x in c))
+check("reset-failed before start", ["systemctl", "--user", "reset-failed", mm.UNIT] in calls)
+check("running after start", w.running())
+n = len(calls); check("second start does not spawn another", w.start() and not any(x[0] == "systemd-run" for x in calls[n:]))
+check("stop", w.stop() and ["systemctl", "--user", "stop", mm.UNIT] in calls and not w.running())
+
+def failing_run(args, **kw):
+    if args[0] == "systemd-run": return types.SimpleNamespace(returncode=1, stderr=b"no user bus")
+    return types.SimpleNamespace(returncode=3, stderr=b"")
+
+# ---------------------------------------------------------------- 2. detached fallback, real process
+tmp2 = tempfile.mkdtemp()
+with open(os.path.join(tmp2, "vitalink_mirror.py"), "w") as f:
+    f.write("import signal,sys,time,os\n"
+            "d=os.path.dirname(os.path.abspath(__file__))\n"
+            "def bye(*a):\n    open(os.path.join(d,'clean'),'w').write(' '.join(sys.argv[1:])); sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM,bye)\nopen(os.path.join(d,'started'),'w').close()\n"
+            "while True: time.sleep(0.05)\n")
+for label, kwargs in (("no systemd", dict(which=lambda n: None)),
+                      ("systemd-run fails", dict(which=lambda n: "/usr/bin/" + n, run=failing_run))):
+    for f in ("clean", "started"):
+        try: os.unlink(os.path.join(tmp2, f))
+        except OSError: pass
+    w2 = mm.MirrorWorker(tmp2, **kwargs)
+    check("%s: detached start" % label, w2.start())
+    end = time.time() + 5
+    while time.time() < end and not os.path.exists(os.path.join(tmp2, "started")): time.sleep(0.05)
+    check("%s: worker process runs" % label, w2.running() and os.path.exists(w2.pid_path))
+    check("%s: stop" % label, w2.stop())
+    check("%s: stopped with SIGTERM (clean path)" % label, os.path.exists(os.path.join(tmp2, "clean")))
+    check("%s: pid file removed, nothing running" % label, not os.path.exists(w2.pid_path) and not w2.running())
+
+# ---------------------------------------------------------------- 3. capture source pieces
+cmd = vm.pipewire_command("gst-launch-1.0", 480, 272, 30)
+check("pipewire: gamescope node", "target-object=gamescope" in cmd)
+check("pipewire: RGB16 at the frame size", "video/x-raw,format=RGB16,width=480,height=272,framerate=30/1" in cmd)
+check("pipewire: frames to stdout", "fdsink" in cmd and "fd=1" in cmd)
+os.environ["MIRROR_GST"] = "/nonexistent/gst-launch-1.0"
+src, notes = vm.open_source("pipewire", 64, 64, 30)
+check("pipewire missing -> test pattern with the reason", isinstance(src, vm.TestPattern) and any("pipewire" in n for n in notes), notes)
+del os.environ["MIRROR_GST"]
+t0 = time.monotonic()
+try:
+    vm.ProcessSource(["sleep", "30"], 64, 64, 30, "silent", first_frame_s=0.5); got = None
+except vm.MirrorError as e:
+    got = str(e)
+check("a stream that never sends a frame fails fast", got and "no frame" in got and time.monotonic() - t0 < 3, got)
+producer = [sys.executable, "-c", "import sys,time\nwhile True:\n sys.stdout.buffer.write(bytes([1,2])*64*64); sys.stdout.flush(); time.sleep(0.03)"]
+ps = vm.ProcessSource(producer, 64, 64, 30, "fake", first_frame_s=3)
+f1, f2 = ps.read(), ps.read(); ps.close()
+check("process source: whole frames", len(f1) == len(f2) == 64 * 64 * 2 and f1[:2] == b"\x01\x02")
+
+hold = {}
+check("Vita stop: not pressed", not vm.vita_stop_held({"buttons": 0x1}, 0.0, hold))
+check("Vita stop: SELECT+START not yet 2 s", not vm.vita_stop_held({"buttons": 0x9}, 1.0, hold) and not vm.vita_stop_held({"buttons": 0x9}, 2.5, hold))
+check("Vita stop: held 2 s", vm.vita_stop_held({"buttons": 0x9}, 3.0, hold))
+check("Vita stop: release resets", not vm.vita_stop_held(None, 3.1, hold) and "t" not in hold)
+
+# ---------------------------------------------------------------- 4. worker run(): unplug, Vita stop, SIGTERM
+def args_for(**kw):
+    a = argparse.Namespace(source="test", width=64, height=64, fps=60, display=":0", no_pad=True, preview=False,
+                           headless=True, fullscreen=False, dry_run=False, chunks=8, timeout_ms=50, input_ms=20,
+                           duration=8, exit_on_unplug=True)
+    a.__dict__.update(kw); return a
+
+class GoneLink(vm.NullLink):
+    def __init__(self, *a, **k): super().__init__(); GoneLink.closed = False
+    def send_frame(self, frame, frame_id): raise vm.MirrorError("error", "USB error: No such device")
+    def close(self): GoneLink.closed = True
+real = vm.MirrorLink
+vm.MirrorLink = GoneLink
+t0 = time.monotonic(); code = vm.run(args_for())
+check("unplugged Vita: worker stops with code 3", code == 3 and time.monotonic() - t0 < 6, code)
+check("unplugged Vita: link closed", GoneLink.closed)
+
+class StopLink:                       # not a NullLink: the run loop only polls input on a real link
+    def __init__(self): self.inner = vm.NullLink(); self.sent_frames = 0
+    def open(self): pass
+    def send_frame(self, frame, frame_id): self.sent_frames += 1; return self.inner.send_frame(frame, frame_id)
+    def __getattr__(self, k): return getattr(self.inner, k)
+    def poll_input(self): return {"alive": True, "buttons": 0x9, "left": (128, 128), "right": (128, 128), "frame": 0}
+    def close(self): StopLink.closed = True
+vm.MirrorLink = lambda *a, **k: StopLink()
+t0 = time.monotonic(); code = vm.run(args_for())
+check("Vita SELECT+START 2 s: worker stops cleanly", code == 0 and 1.9 < time.monotonic() - t0 < 5 and StopLink.closed, code)
+vm.MirrorLink = real
+
+p = subprocess.Popen([sys.executable, "vitalink_mirror.py", "--dry-run", "--headless", "--source", "test", "--no-pad",
+                      "--exit-on-unplug"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+time.sleep(1.5); p.send_signal(signal.SIGTERM)
+try: out, _ = p.communicate(timeout=5)
+except subprocess.TimeoutExpired: p.kill(); out = b"timeout"
+check("SIGTERM (systemctl stop): exit 0, no traceback", p.returncode == 0 and b"Traceback" not in out, out[-300:])
+
+# ---------------------------------------------------------------- 5. the app: switching order and states
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+import vitalink_app as app
+order = []
+class Rec:
+    def __init__(self, name): self.name = name
+    def __getattr__(self, attr):
+        def f(*a, **k): order.append("%s.%s" % (self.name, attr)); return self
+        return f
+class FakeMirror:
+    def __init__(self, ok=True): self.ok, self.on, self.last_error, self.source = ok, False, "boom", "pipewire"
+    def start(self): order.append("mirror.start"); self.on = self.ok; return self.ok
+    def stop(self): order.append("mirror.stop"); self.on = False; return True
+    def running(self): return self.on
+def make_app(ok=True):
+    A = app.App.__new__(app.App)
+    A.a = argparse.Namespace(audio=True, audio_latency=30, mirror_stay=False)
+    A.audio, A.screen, A.controls, A.cap = Rec("audio"), Rec("screen"), Rec("controls"), Rec("cap")
+    A.controls.next_try = 99.0
+    A.mapper, A.doctor, A.logger, A.have_frame = None, None, None, True
+    A.mirror, A.mirror_on, A.mirror_exit_at, A.mirror_next_check = FakeMirror(ok), False, None, 0.0
+    A.next_cap_try, A.toast, A.toast_until, A.running = 5.0, "", 0.0, True
+    A.make_audio = lambda: Rec("newaudio")
+    return A
+A = make_app()
+A.toggle_mirror(10.0)
+check("Mirror on: release order audio, screen, controls (NEUTRAL), capture, then worker",
+      order == ["audio.stop", "screen.close", "controls.stop", "cap.close", "mirror.start"], order)
+check("Mirror on: state", A.mirror_on and A.cap is None and not A.have_frame)
+check("Mirror on: window closes back to Steam", A.mirror_exit_at is not None)
+A.mirror_tick(A.mirror_exit_at + 0.01)
+check("window closes at the set time", not A.running)
+A.running = True; del order[:]
+A.toggle_mirror(20.0)
+check("Mirror off: worker stopped before anything is reclaimed",
+      order[0] == "mirror.stop" and "newaudio.start" in order, order)
+check("Mirror off: controls retry now, capture retries now", A.controls.next_try == 0.0 and A.next_cap_try == 0.0)
+check("Mirror off: state", not A.mirror_on and A.mirror_exit_at is None)
+A = make_app(ok=False); del order[:]
+A.toggle_mirror(1.0)
+check("worker failed to start: back to normal with a message",
+      not A.mirror_on and "MIRROR FAILED" in A.toast and "newaudio.start" in order and A.mirror_exit_at is None)
+A = make_app(); A.toggle_mirror(1.0); A.mirror_exit_at = None; A.mirror.on = False; del order[:]
+A.mirror_tick(100.0)
+check("worker ended by itself (unplug / Vita stop): app resumes", not A.mirror_on and "MIRROR ENDED" in A.toast and "newaudio.start" in order)
+A = make_app(); A.mapper = object(); del order[:]
+A.toggle_mirror(1.0)
+check("no Mirror while the mapper is open", not A.mirror_on and order == [])
+
+check("View+R1 is a hotkey the mapper warns about", "RB" in vmap.SELECT_COMBO_SHADOWED)
+src = open("vitalink_app.py").read()
+check("Select+R1 toggles Mirror", "edge(sdl2.SDL_CONTROLLER_BUTTON_RIGHTSHOULDER): self.toggle_mirror(now)" in src)
+check("R1 is not sent to the Vita while Select is held", '"DPAD_RIGHT", "RB")' in src)
+check("no separate Mirror menu entry", not os.path.exists("vitalink-mirror.desktop.in")
+      and "vitalink-mirror.desktop.in\" >" not in open("install-deck.sh").read())
+
+print("v0.5.3 mirror mode: %d checks passed" % len(ok))

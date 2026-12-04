@@ -78,3 +78,14 @@ MOUSE=touch
 # vitalink-input-trace.log, for "this input does not work in game X" reports. The overlay (View+Y) always
 # shows the last state sent on its SENT line.
 #TRACE_INPUT=0
+
+# ---- v0.5.3 Mirror (Deck screen on the Vita; needs the VITALINK_MIRROR=1 plugin build, bcdDevice 0x0102)
+# In Vita Link: View/Select + R1 (or F9) starts Mirror. A background worker (systemd user unit
+# "vitalink-mirror") takes over the Vita's USB, Vita Link's window closes, and you launch a game in Steam.
+# Stop: open Vita Link again and press View + R1, or hold SELECT + START on the Vita for 2 s.
+# START_MODE=mirror starts Vita Link straight into Mirror. MIRROR_SOURCE: pipewire (Game Mode screen,
+# default), kmsgrab / x11grab (Desktop Mode), test (a test pattern, checks the USB link only).
+# MIRROR_STAY=1 keeps Vita Link's window open after Mirror starts (Desktop Mode).
+#START_MODE=normal
+#MIRROR_SOURCE=pipewire
+#MIRROR_STAY=0
