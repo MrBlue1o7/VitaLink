@@ -43,7 +43,8 @@ check("down sweep is monotonic all the way to 255", mono and prev == 255, prev)
 BTN, AX = {}, {}
 sdl2.SDL_GameControllerGetButton = lambda pad, b: 1 if BTN.get(b) else 0
 sdl2.SDL_GameControllerGetAxis = lambda pad, a: AX.get(a, 0)
-IDS = {"v": (0x28DE, 0x1205), "name": b"Steam Deck Controller"}
+IDS = {"v": (0x28DE, 0x1205), "name": b"Steam Deck Controller", "path": b"/dev/hidraw3"}
+sdl2.SDL_GameControllerPath = lambda pad: IDS["path"]
 sdl2.SDL_GameControllerGetVendor = lambda pad: IDS["v"][0]
 sdl2.SDL_GameControllerGetProduct = lambda pad: IDS["v"][1]
 sdl2.SDL_GameControllerName = lambda pad: IDS["name"]
@@ -56,21 +57,45 @@ def make_app(**kw):
     for k, v in kw.items(): setattr(a, k, v)
     x = app.App(a); x.pad = object(); return x
 A = make_app(trace_input=True, trace_file=trace_path)
+AX[LY] = 20000; A.build_desired(0.9)
 AX[LY] = -32768
 check("Deck pad: wrapped full down -> Vita left stick DOWN", A.build_desired(1.0).get("stick:left-stick") == (128, 255), A.build_desired(1.0))
 AX[LY] = -32767
 check("Deck pad: full up still up", A.build_desired(1.1).get("stick:left-stick") == (128, 0))
-AX.clear(); AX[RY] = -32768
+AX.clear(); AX[RY] = 30000; A.build_desired(1.15); AX[RY] = -32768
 check("Deck pad: right stick full down too", A.build_desired(1.2).get("stick:right-stick") == (128, 255))
 AX.clear(); AX[LX] = -32768
 check("X axes are not touched (full left stays left)", A.build_desired(1.3).get("stick:left-stick") == (0, 128))
-# another pad (Steam's virtual gamepad, an Xbox pad): -32768 is a real full up
-IDS["v"] = (0x045E, 0x028E); IDS["name"] = b"Xbox 360 Controller"
+# another pad (an Xbox pad): -32768 is a real full up
+IDS["v"] = (0x045E, 0x028E); IDS["name"] = b"Xbox 360 Controller"; IDS["path"] = b"/dev/input/event9"
 B = make_app(); AX.clear(); AX[LY] = -32768
 check("other pads: -32768 stays full up", B.build_desired(2.0).get("stick:left-stick") == (128, 0))
-IDS["v"] = (0x28DE, 0x1205); IDS["name"] = b"Steam Deck Controller"
+# Game Mode: Steam's virtual pad, renamed by SDL to "Steam Deck Controller" 28de:1205, but evdev (Avrey's case)
+IDS["v"] = (0x28DE, 0x1205); IDS["name"] = b"Steam Deck Controller"; IDS["path"] = b"/dev/input/event12"
+G = make_app()
+check("Steam virtual pad (evdev) is not unwrapped", G.pad_wraps() is False)
+AX.clear()
+for i, y in enumerate((-8000, -20000, -32768, -32768, -32768)):
+    AX[LY] = y; d = G.build_desired(2.1 + i * 0.01)
+check("virtual pad: full UP sends 0 and stays up while held (no 'held down')", d.get("stick:left-stick") == (128, 0), d)
+AX[LY] = 0; check("virtual pad: release -> centre (nothing latched)", "stick:left-stick" not in G.build_desired(2.2))
+AX[LY] = 32767; check("virtual pad: full DOWN sends 255", G.build_desired(2.3).get("stick:left-stick") == (128, 255))
+AX[LY] = 0; G.build_desired(2.31)
+AX[LY] = -32768; check("virtual pad: flick straight to full up from centre is up", G.build_desired(2.32).get("stick:left-stick") == (128, 0))
+# HIDAPI Deck pad: the wrap is undone only from the down side, and never latches
+IDS["path"] = b"/dev/hidraw3"
+H = make_app(); check("HIDAPI Deck pad is unwrapped", H.pad_wraps() is True)
+seq = [(10000, 128 + 1), (30000, None), (-32768, 255), (-32768, 255), (12000, None), (0, 128), (-20000, None), (-32767, 0)]
+for i, (y, want) in enumerate(seq):
+    AX[LY] = y; v = H.build_desired(3.5 + i * 0.01).get("stick:left-stick")
+    if want == 255: check("HIDAPI: wrapped edge after the down side -> 255 (step %d)" % i, v == (128, 255), v)
+    if want == 0: check("HIDAPI: full up -> 0", v == (128, 0), v)
+    if want == 128: check("HIDAPI: centre after full down -> released", v is None, v)
+AX[LY] = -30000; H.build_desired(3.7); AX[LY] = -32768
+check("HIDAPI: -32768 straight after the up side stays up (no misfire)", H.build_desired(3.71).get("stick:left-stick") == (128, 0))
+AX.clear()
 # no hotkey or mapping eats stick down, even with View held
-AX.clear(); AX[LY] = -32768; BTN[sdl2.SDL_CONTROLLER_BUTTON_BACK] = 1
+AX.clear(); AX[LY] = 32767; A.build_desired(2.9); AX[LY] = -32768; BTN[sdl2.SDL_CONTROLLER_BUTTON_BACK] = 1
 check("View held: stick down still reaches the Vita", A.build_desired(3.0).get("stick:left-stick") == (128, 255))
 BTN.clear(); A.build_desired(3.1)
 # trace + overlay line

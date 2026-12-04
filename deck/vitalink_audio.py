@@ -51,6 +51,30 @@ def no_output(sink):
     speaker amps failed to wake after sleep and PipeWire dropped the speaker sink)."""
     return (sink or "").strip() in NULL_SINKS
 
+def vita_capture_ptr(key=SOURCE_KEY, root="/proc/asound"):
+    """(state, hw_ptr) of the Vita's USB capture in ALSA, or None. Read-only. hw_ptr only moves when the
+    Vita really sends audio packets, so RUNNING with a frozen hw_ptr = the Deck is listening but the
+    Vita's plugin is sending nothing (its audio start failed on the Vita side)."""
+    try:
+        with open(os.path.join(root, "cards")) as f:
+            cards = f.read().splitlines()
+    except OSError:
+        return None
+    for line in cards:
+        head = line.split("]")[0]
+        if "[" in head and key in head.lower():
+            idx = head.split("[")[0].strip()
+            path = os.path.join(root, "card%s" % idx, "pcm0c", "sub0", "status")
+            try:
+                with open(path) as f:
+                    st = dict((k.strip(), v.strip()) for k, v in (l.split(":", 1) for l in f if ":" in l))
+                return st.get("state", "closed"), int(st.get("hw_ptr", "0") or 0)
+            except (OSError, ValueError):
+                return ("closed", 0)
+    return None
+
+SILENT_AFTER_S = 6.0     # capture RUNNING but no packets for this long -> "no-data"
+
 class AudioRoute:
     def __init__(self, state_path, latency_ms=30, enabled=True, key=SOURCE_KEY, sink=None, log=None, poll_s=2.0, allow_monitor=False):
         self.state_path, self.latency, self.enabled, self.key = state_path, int(latency_ms), enabled, key
@@ -58,6 +82,8 @@ class AudioRoute:
         self.module = None; self.source = None; self.watcher = None
         self.loaded_sink = None      # default sink when the loopback was loaded (v0.5.1)
         self.out_sink = None
+        self.proc_root = "/proc/asound"
+        self._ptr = None; self._ptr_t = None; self._silent_logged = False
         self.status = "off" if not enabled else "starting"
         self.lock = threading.Lock(); self._stop = threading.Event(); self.thread = None
 
@@ -156,10 +182,32 @@ class AudioRoute:
                     self._load(src)
                 if not self.sink and no_output(self.out_sink):
                     self.status = "no-output"
+                elif self.module and self.vita_silent():
+                    self.status = "no-data"
                 else:
                     self.status = "on" if self.module else "waiting"
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
                 self.status = "error"; self.log("audio: %s" % e)
+
+    def vita_silent(self, now=None):
+        """True when the Vita's USB capture has been RUNNING with no new packets for SILENT_AFTER_S."""
+        now = time.monotonic() if now is None else now
+        cur = vita_capture_ptr(self.key, self.proc_root)
+        if not cur or cur[0] != "RUNNING":
+            self._ptr = None; self._ptr_t = None
+            return False
+        if self._ptr is None or cur[1] != self._ptr:
+            if self._ptr is not None and self._silent_logged:
+                self.log("audio: the Vita is sending sound again"); self._silent_logged = False
+            self._ptr, self._ptr_t = cur[1], now
+            return False
+        if now - self._ptr_t < SILENT_AFTER_S:
+            return False
+        if not self._silent_logged:
+            self.log("audio: the Deck is listening but the Vita sends NO audio packets (ALSA hw_ptr stuck at %d). "
+                     "Vita side: the plugin's audio start failed - see ux0:data/vitastream_diag.txt on the Vita" % cur[1])
+            self._silent_logged = True
+        return True
 
     def start(self):
         if not self.enabled:

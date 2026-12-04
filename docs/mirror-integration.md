@@ -69,7 +69,7 @@ Mirror on a different transport from the rest of Vita Link; not recommended as t
 ### Entry and hotkey
 - **Overlay/menu entry**: a "Mode" row in the app: `VITA -> DECK` (today) / `DECK -> VITA (Mirror)`.
 - **Hotkey**: View + R1 toggles Mirror (View + D-pad and View + face buttons are taken;
-  R1 is free today; it would be added to `SELECT_COMBO_SHADOWED` so the mapper warns about it). F9 on a keyboard.
+  R1 is free today; **Avrey approved View/Select+R1 on 2026-12-03**; it would be added to `SELECT_COMBO_SHADOWED` so the mapper warns about it). F9 on a keyboard.
 - **Command line / conf**: `--mode mirror`, `START_MODE=normal|mirror` in vitalink.conf.
 - The separate `vitalink-mirror.desktop` entry goes away (install-deck.sh stops creating it,
   and removes the old one only from the side-by-side copy it owns).

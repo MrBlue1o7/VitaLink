@@ -693,7 +693,10 @@ def mouse_to_stick(dx, dy, gain):
 # "-pInReport->payload.deckState.sLeftStickY"). The raw value is a signed 16-bit number, so a stick
 # pushed all the way DOWN (raw -32768) becomes +32768, which does not fit in SDL's Sint16 and wraps
 # to -32768: full UP. Up is unaffected (raw +32767 -> -32767), so -32768 on a Deck Y axis can only
-# mean "full down". This is why a hard flick down (LBP layer change) could reach the Vita as UP.
+# mean "full down" - BUT only when SDL really reads the Deck through HIDAPI (/dev/hidraw*).
+# v0.5.1b: in Game Mode Steam gives games a *virtual* pad (evdev, /dev/input/event*) that SDL renames
+# "Steam Deck Controller" 28de:1205 from Steam's SteamVirtualGamepadInfo; there -32768 is a real full
+# UP. 0.5.1 unwrapped that too, so full up was sent as full down (Avrey: "up looks held").
 STEAM_DECK_PADS = {(0x28DE, 0x1205)}   # Valve, Steam Deck built-in controller (HIDAPI driver)
 
 def deck_y_unwrap(value):
@@ -701,19 +704,46 @@ def deck_y_unwrap(value):
     return 32767 if value == -32768 else value
 
 def pad_wraps_y(pad):
-    """True for the Deck's own controller as SDL's HIDAPI driver sees it (not Steam's virtual gamepad)."""
+    """True only for the Deck's own controller read by SDL's HIDAPI driver (device path /dev/hidraw*).
+    Steam's virtual gamepad carries the same name and ids in Game Mode but is evdev: never unwrapped."""
     if not pad: return False
     try:
-        ids = (sdl2.SDL_GameControllerGetVendor(pad), sdl2.SDL_GameControllerGetProduct(pad))
-        if ids in STEAM_DECK_PADS: return True
-        name = sdl2.SDL_GameControllerName(pad)
-        return bool(name) and name.decode(errors="replace") == "Steam Deck Controller"
+        if (sdl2.SDL_GameControllerGetVendor(pad), sdl2.SDL_GameControllerGetProduct(pad)) not in STEAM_DECK_PADS:
+            return False
+        path = sdl2.SDL_GameControllerPath(pad) if hasattr(sdl2, "SDL_GameControllerPath") else None
+        if isinstance(path, bytes): path = path.decode(errors="replace")
+        return bool(path) and path.startswith("/dev/hidraw")
     except Exception:
         return False
 
+def pad_describe(pad):
+    """'name 28de:1205 /dev/...' for the log and the trace."""
+    if not pad: return "none"
+    try:
+        name = (sdl2.SDL_GameControllerName(pad) or b"?").decode(errors="replace")
+        path = sdl2.SDL_GameControllerPath(pad) if hasattr(sdl2, "SDL_GameControllerPath") else None
+        if isinstance(path, bytes): path = path.decode(errors="replace")
+        return "%s %04x:%04x %s" % (name, sdl2.SDL_GameControllerGetVendor(pad), sdl2.SDL_GameControllerGetProduct(pad), path or "?")
+    except Exception:
+        return "?"
+
 Y_AXES = (sdl2.SDL_CONTROLLER_AXIS_LEFTY, sdl2.SDL_CONTROLLER_AXIS_RIGHTY)
 
-def read_axis(pad, axis, wraps):
+class AxisReader:
+    """Reads controller axes; on a wrapping (HIDAPI Deck) pad, -32768 on a Y axis counts as full down only
+    when the stick was already on the down side (last value >= 0). Coming from the up side it stays up,
+    and nothing latches: every read is decided from the previous real reading."""
+    def __init__(self):
+        self.last = {}
+    def __call__(self, pad, axis, wraps):
+        v = sdl2.SDL_GameControllerGetAxis(pad, axis)
+        if wraps and axis in Y_AXES and v == -32768 and self.last.get(axis, 0) >= 0:
+            v = 32767
+        self.last[axis] = v
+        return v
+
+def read_axis(pad, axis, wraps, reader=None):
+    if reader is not None: return reader(pad, axis, wraps)
     v = sdl2.SDL_GameControllerGetAxis(pad, axis)
     return deck_y_unwrap(v) if wraps and axis in Y_AXES else v
 
@@ -846,6 +876,7 @@ class App:
         self.trackpad = {}
         self.doctor = None   # Select + D-pad Right / F7: the doctor's short report, or None
         self._wrap_key, self._wrap_val = None, False
+        self.axis_reader = AxisReader()
         self.last_raw = (0, 0, 0, 0)
         self.input_line = ""
         trace_path = getattr(a, "trace_file", None) or os.path.join(HERE, "vitalink-input-trace.log")
@@ -890,7 +921,7 @@ class App:
             self.mapper = None
             self.prev_pad = {b: True for b in list(PAD_NAMES.values()) if not isinstance(b, str)}  # no stray presses
         ctx = {"get_pad": lambda: self.pad, "stick_value": lambda x, y: stick_value(x, y, self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer),
-               "save": save, "close": close, "read_axis": lambda pad, ax: read_axis(pad, ax, self.pad_wraps()),
+               "save": save, "close": close, "read_axis": lambda pad, ax: read_axis(pad, ax, self.pad_wraps(), self.axis_reader),
                "stick_params": lambda: (self.a.deadzone, self.a.anti_deadzone, self.a.stick_outer), "video_tex": lambda: self.tex if self.have_frame else None,
                "fallback_draw": draw_text, "quit": lambda: setattr(self, "running", False)}
         self.mapper = vitalink_mapper.Mapper(self.ren, ed, ctx)
@@ -1130,7 +1161,7 @@ class App:
         if self.pad:
             gb = lambda b: sdl2.SDL_GameControllerGetButton(self.pad, b) == 1
             wraps = self.pad_wraps()
-            ga = lambda ax: read_axis(self.pad, ax, wraps)
+            ga = lambda ax: read_axis(self.pad, ax, wraps, self.axis_reader)
             sel = gb(sdl2.SDL_CONTROLLER_BUTTON_BACK)
             edge = lambda b: gb(b) and not self.prev_pad.get(b)
             combo_btns = (sdl2.SDL_CONTROLLER_BUTTON_X, sdl2.SDL_CONTROLLER_BUTTON_Y, sdl2.SDL_CONTROLLER_BUTTON_A, sdl2.SDL_CONTROLLER_BUTTON_B, sdl2.SDL_CONTROLLER_BUTTON_START)
@@ -1208,7 +1239,10 @@ class App:
         key = id(self.pad) if self.pad else None
         if key != self._wrap_key:
             self._wrap_key, self._wrap_val = key, pad_wraps_y(self.pad)
-            if self.logger and self.pad: self.logger("pad stick Y unwrap %s" % ("on (Steam Deck HIDAPI)" if self._wrap_val else "off"))
+            self.axis_reader = AxisReader()
+            msg = "pad %s, stick Y unwrap %s" % (pad_describe(self.pad), "on (HIDAPI)" if self._wrap_val else "off")
+            if self.logger and self.pad: self.logger(msg)
+            if self.trace is not None and self.pad: self.trace(msg)
         return self._wrap_val
 
     def trace_input(self, now, d):
@@ -1255,7 +1289,8 @@ class App:
         au = getattr(self, "audio", None)
         if au: lines.append({"on": "AUDIO ON  %d MS" % au.latency, "waiting": "AUDIO WAITING FOR VITA USB AUDIO",
                              "off": "AUDIO OFF", "error": "AUDIO ERROR - SEE LOG", "starting": "AUDIO STARTING",
-                             "no-output": "AUDIO: DECK HAS NO OUTPUT (DUMMY) - REBOOT DECK OR RESTART PIPEWIRE"}.get(au.status, au.status.upper()))
+                             "no-output": "AUDIO: DECK HAS NO OUTPUT (DUMMY) - REBOOT DECK OR RESTART PIPEWIRE",
+                             "no-data": "AUDIO: VITA SENDS NO SOUND OVER USB (VITA PLUGIN SIDE)"}.get(au.status, au.status.upper()))
         if self.a.log: lines.append("LOGGING TO VITALINK.LOG")
         if self.map_problems: lines.append(("CONF: " + self.map_problems[0])[:60])
         s = 3; lh = 8 * s
@@ -1339,7 +1374,8 @@ class App:
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, on_signal)
         print("Vita Link %s: renderer=%s host=%s controls=%s pad=%s" % (VERSION, self.renderer_name, a.host, a.controls,
-              sdl2.SDL_GameControllerName(self.pad).decode() if self.pad else "none"), flush=True)
+              pad_describe(self.pad)), flush=True)
+        print("stick Y unwrap: %s" % ("on (HIDAPI Deck pad)" if self.pad_wraps() else "off"), flush=True)
         print("profile=%s sticks=%dHz step=%d deadzone=%.2f%s%s" % (self.profile, a.stick_hz, a.stick_step, a.deadzone,
               " wifi-saver" if a.wifi_saver else "", " log=" + a.log_file if a.log else ""), flush=True)
         if self.logger:

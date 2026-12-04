@@ -3,6 +3,13 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Fix (0.5.1 regression): full UP on the left stick was sent as full DOWN ("up looks held").** In Game
+  Mode the pad is Steam's virtual gamepad, which SDL names "Steam Deck Controller" 28de:1205 but reads
+  through evdev, where -32768 is a real full up. The -32768 unwrap now applies only when SDL reads the
+  Deck through HIDAPI (`/dev/hidraw*`), and even then only from the down side; nothing latches. The log
+  and the input trace now name the pad, its device path and whether the unwrap is on.
+- Audio: when the Deck is listening to the Vita's USB audio but no packets arrive (ALSA hw_ptr frozen),
+  the overlay says "AUDIO: VITA SENDS NO SOUND OVER USB" and the log says so once, instead of "AUDIO ON".
 - **Fix: stick pushed all the way down could reach the Vita as UP (LBP layer changes).** SDL's
   Steam Deck driver negates the raw stick Y; raw -32768 (full down) wraps to -32768 (full up). Vita Link
   now reads -32768 on a Deck stick Y axis as full down (only for the Deck's own controller).
