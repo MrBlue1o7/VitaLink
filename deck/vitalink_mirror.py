@@ -604,8 +604,10 @@ class VirtualPad:
             raise MirrorError("no-pad", "uinput setup failed: %s" % exc)
 
     def _ioctl(self, request, value):
+        """UI_SET_EVBIT/KEYBIT/ABSBIT take the number itself as the ioctl argument (like
+        python-evdev). Passing a packed buffer hands the kernel a pointer: EINVAL on the Deck."""
         import fcntl
-        fcntl.ioctl(self.fd, request, struct.pack("I", value))
+        fcntl.ioctl(self.fd, request, int(value))
 
     def _configure(self, name):
         self._ioctl(self.UI_SET_EVBIT, EV_KEY)
@@ -866,6 +868,42 @@ VITA_STOP_BUTTONS = 0x1 | 0x8   # SceCtrl SELECT | START
 VITA_STOP_HOLD_S = 2.0
 
 
+def write_status(path, text):
+    """One line for Vita Link (which waits for it before closing its window): starting /
+    running <detail> / failed <reason> / stopped <reason>."""
+    if not path:
+        return
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text.strip() + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def vita_bcd():
+    """bcdDevice of the Vita on USB (0x0102 = Mirror build), or None when there is no Vita / no libusb."""
+    try:
+        import usb.core
+        import usb.util
+        import vitalink_usbinput as usbin
+        with usbin.USB_LOCK:
+            if usbin.find_libusb() is None:
+                return None
+            dev = usb.core.find(idVendor=VID, idProduct=PID, backend=usbin.get_backend())
+        if dev is None:
+            return None
+        bcd = int(getattr(dev, "bcdDevice", 0) or 0)
+        try:
+            usb.util.dispose_resources(dev)
+        except Exception:
+            pass
+        return bcd
+    except Exception:
+        return None
+
+
 def vita_stop_held(state, now, hold):
     """True once the Vita has held SELECT+START for VITA_STOP_HOLD_S (hold keeps the start time)."""
     pressed = bool(state) and (state.get("buttons", 0) & VITA_STOP_BUTTONS) == VITA_STOP_BUTTONS
@@ -898,6 +936,8 @@ def run(args):
     input_state = None
     code = 0
 
+    status = getattr(args, "status_file", None)
+    write_status(status, "starting")
     try:
         source, notes = open_source(args.source, args.width, args.height, args.fps, args.display)
         source_state = {"ok": True, "detail": "%s, %dx%d @ %d" % (source.name, args.width, args.height, args.fps),
@@ -927,8 +967,10 @@ def run(args):
             log("mirror: %s" % exc)
             if not args.dry_run:
                 code = 2
+                write_status(status, "failed %s" % exc)
                 return _idle(ui, args, statuses(vita_state, plugin_state, source_state, pad_state), str(exc))
 
+        write_status(status, "running %s%s" % (source.name, "" if pad is not None else " (no virtual pad: %s)" % pad_state["detail"]))
         next_stats = next_log = time.monotonic() + 0.5
         frame = None
         write_fail_since = None
@@ -990,7 +1032,12 @@ def run(args):
         return code
     except KeyboardInterrupt:
         return 0
+    except Exception as exc:
+        write_status(status, "failed %s" % exc)
+        raise
     finally:
+        if code != 2:
+            write_status(status, "stopped (code %d)" % code)
         if ui is not None:
             ui.close()
         if pad is not None:
@@ -1031,6 +1078,7 @@ def main(argv=None):
     parser.add_argument("--fullscreen", action="store_true")
     parser.add_argument("--headless", action="store_true", help="no window at all (for Steam shortcuts)")
     parser.add_argument("--dry-run", action="store_true", help="run the pipeline without USB")
+    parser.add_argument("--status-file", default=None, help="write starting/running/failed/stopped here (for Vita Link)")
     parser.add_argument("--exit-on-unplug", action="store_true",
                         help="worker mode: stop when the Vita is gone or holds SELECT+START for 2 s")
     parser.add_argument("--duration", type=float, default=0, help="stop after this many seconds")

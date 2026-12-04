@@ -29,11 +29,12 @@ class MirrorWorker:
         self.source, self.size, self.fps = source, size, fps
         self.pid_path = os.path.join(here, ".mirror-worker.pid")
         self.log_path = os.path.join(here, "mirror-worker.log")
+        self.status_path = os.path.join(here, ".mirror-status")
         self.last_error = ""
 
     def command(self):
         return [self.python, os.path.join(self.here, "vitalink_mirror.py"), "--headless", "--exit-on-unplug",
-                "--source", self.source, "--size", self.size, "--fps", str(self.fps)]
+                "--status-file", self.status_path, "--source", self.source, "--size", self.size, "--fps", str(self.fps)]
 
     def _systemd(self):
         return bool(self.which("systemd-run")) and bool(self.which("systemctl"))
@@ -71,6 +72,8 @@ class MirrorWorker:
         USB interface and stopped the V4L2 capture first."""
         if self.running():
             return True
+        try: os.unlink(self.status_path)
+        except OSError: pass
         cmd = self.command()
         if self._systemd():
             self._sh(["systemctl", "--user", "reset-failed", UNIT])      # a previous crashed run
@@ -98,6 +101,16 @@ class MirrorWorker:
             self.last_error = str(e)
             self.log("mirror: could not start the worker: %s" % e)
             return False
+
+    def status(self):
+        """(state, detail): state is starting / running / failed / stopped / None (no status yet)."""
+        try:
+            with open(self.status_path) as f:
+                line = f.read().strip()
+        except OSError:
+            return None, ""
+        state, _, detail = line.partition(" ")
+        return state or None, detail
 
     def stop(self, timeout=6.0):
         """Stops the worker and waits until it has released the Vita. True when none is left."""

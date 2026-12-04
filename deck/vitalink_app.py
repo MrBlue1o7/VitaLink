@@ -895,6 +895,7 @@ class App:
         self.mirror_on = False          # True while the worker runs and this app keeps its hands off USB
         self.mirror_exit_at = None      # window closes back to Steam at this time after Mirror starts
         self.mirror_next_check = 0.0
+        self.mirror_wait_until = None   # set while waiting for the worker to report running
         self.fps, self.frames, self.fps_t, self.age_ms = 0.0, 0, time.monotonic(), None
         self.iv_last, self.iv_win, self.iv_text = None, [], ""
         self.toast, self.toast_until, self.tex, self.tex_size = "", 0.0, None, None
@@ -1377,20 +1378,42 @@ class App:
         if self.mirror_on: self.stop_mirror(now)
         else: self.start_mirror(now)
 
+    MIRROR_WAIT_S = 10.0     # worker start: capture (up to 5 s for the first frame) + USB
+
+    def mirror_precheck(self):
+        """None when Mirror can start, else the reason to show. Checks the plugin the Vita runs
+        NOW: a Mirror build answers bcdDevice 0x0102; 0x0101 means the old plugin is still loaded
+        (kernel plugins only change on a full Vita restart)."""
+        try:
+            import vitalink_mirror
+            bcd = vitalink_mirror.vita_bcd()
+        except Exception:
+            return None
+        if bcd is None:
+            return None              # cannot tell (no libusb / no Vita): let the worker report
+        if bcd < 0x0102:
+            return "VITA PLUGIN 0x%04X IS NOT THE MIRROR BUILD - RESTART THE VITA" % bcd
+        return None
+
     def start_mirror(self, now):
         if self.mapper is not None:
             return
         self.doctor = None
+        why = self.mirror_precheck()
+        if why:
+            self.toast, self.toast_until = why, now + 8
+            if self.logger: self.logger("mirror: not started: %s" % why.lower())
+            print("mirror: not started: %s" % why.lower(), flush=True)
+            return
         self.release_vita()
         time.sleep(0.3)                        # UVC stream idle and NEUTRAL delivered before alt 1
         if self.mirror.start():
             self.mirror_on = True
-            self.mirror_next_check = now + 3.0
-            self.toast = "MIRROR ON - VITA LINK CLOSES, LAUNCH A GAME"
-            self.toast_until = now + 3
-            if not getattr(self.a, "mirror_stay", False):
-                self.mirror_exit_at = now + 2.5
-            if self.logger: self.logger("mirror: on (source %s)" % self.mirror.source)
+            self.mirror_next_check = now + 1.0
+            self.mirror_wait_until = now + self.MIRROR_WAIT_S   # the window stays until the worker says running
+            self.mirror_exit_at = None
+            self.toast, self.toast_until = "STARTING MIRROR...", now + self.MIRROR_WAIT_S
+            if self.logger: self.logger("mirror: starting (source %s)" % self.mirror.source)
         else:
             self.toast = ("MIRROR FAILED: %s" % self.mirror.last_error)[:56].upper()
             self.toast_until = now + 5
@@ -1410,25 +1433,53 @@ class App:
         self.next_cap_try = 0.0
         self.audio = self.make_audio().start()
 
+    def mirror_failed(self, now, reason):
+        self.mirror.stop()
+        self.mirror_on, self.mirror_wait_until, self.mirror_exit_at = False, None, None
+        text = ("MIRROR FAILED: %s" % reason).upper()
+        self.toast, self.toast_until = text[:70], now + 10
+        print("mirror: failed: %s" % reason, flush=True)
+        if self.logger: self.logger("mirror: failed: %s" % reason)
+        self.resume_normal(now)
+
     def mirror_tick(self, now):
-        """While Mirror runs: notice the worker ending by itself (Vita unplugged, SELECT+START on
-        the Vita) and go back to normal; close the window when it is time."""
+        """While Mirror runs: wait for the worker to report running before closing the window
+        (a failure stays on screen instead), notice the worker ending by itself (Vita unplugged,
+        SELECT+START on the Vita) and go back to normal; close the window when it is time."""
         if self.mirror_exit_at is not None and now >= self.mirror_exit_at:
             self.mirror_exit_at = None
             self.running = False
             return
-        if now >= self.mirror_next_check:
-            self.mirror_next_check = now + 2.0
+        if now < self.mirror_next_check:
+            return
+        self.mirror_next_check = now + (0.25 if getattr(self, "mirror_wait_until", None) else 2.0)
+        state, detail = self.mirror.status()
+        if getattr(self, "mirror_wait_until", None):
+            if state == "running":
+                self.mirror_wait_until = None
+                self.toast, self.toast_until = "MIRROR ON - VITA LINK CLOSES, LAUNCH A GAME", now + 3
+                if self.logger: self.logger("mirror: running (%s)" % detail)
+                if not getattr(self.a, "mirror_stay", False):
+                    self.mirror_exit_at = now + 2.0
+                return
+            if state in ("failed", "stopped"):
+                return self.mirror_failed(now, detail or state)
             if not self.mirror.running():
-                self.mirror_on = False
-                self.toast, self.toast_until = "MIRROR ENDED - BACK TO VITA LINK", now + 3
-                self.resume_normal(now)
+                return self.mirror_failed(now, "the worker exited - see mirror-worker.log")
+            if now >= self.mirror_wait_until:
+                return self.mirror_failed(now, "no answer from the worker in %.0f s - see mirror-worker.log" % self.MIRROR_WAIT_S)
+            return
+        if not self.mirror.running():
+            self.mirror_on = False
+            self.toast, self.toast_until = ("MIRROR ENDED: %s" % (detail or "worker gone")).upper()[:70], now + 5
+            self.resume_normal(now)
 
     def render_mirror(self, now):
         sdl2.SDL_SetRenderDrawColor(self.ren, 0, 0, 0, 255)
         sdl2.SDL_RenderClear(self.ren)
         _, w, h = self.dst_rect()
-        lines = [("MIRROR IS ON: DECK SCREEN -> VITA", (120, 255, 160)),
+        head = ("STARTING MIRROR..." if getattr(self, "mirror_wait_until", None) else "MIRROR IS ON: DECK SCREEN -> VITA")
+        lines = [(head, (120, 255, 160)),
                  ("", None),
                  ("SELECT+R1 (F9)  STOP MIRROR, BACK TO VITA LINK", (230, 230, 230)),
                  ("HOLD SELECT+START  CLOSE, MIRROR KEEPS RUNNING", (230, 230, 230)),
@@ -1438,7 +1489,7 @@ class App:
         for text, col in lines:
             if text: draw_text(self.ren, max(10, w // 2 - len(text) * 6), y, text, 3, col)
             y += 36
-        if now < self.toast_until:
+        if now < self.toast_until and self.toast != head:
             draw_text(self.ren, max(10, w // 2 - len(self.toast) * 6), h - 58, self.toast, 3, (120, 255, 160))
 
     def render(self, now):

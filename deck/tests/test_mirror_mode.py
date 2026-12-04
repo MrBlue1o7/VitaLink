@@ -154,26 +154,34 @@ class Rec:
         def f(*a, **k): order.append("%s.%s" % (self.name, attr)); return self
         return f
 class FakeMirror:
-    def __init__(self, ok=True): self.ok, self.on, self.last_error, self.source = ok, False, "boom", "pipewire"
-    def start(self): order.append("mirror.start"); self.on = self.ok; return self.ok
+    def __init__(self, ok=True): self.ok, self.on, self.last_error, self.source, self.st = ok, False, "boom", "pipewire", (None, "")
+    def start(self): order.append("mirror.start"); self.on = self.ok; self.st = ("starting", "") if self.ok else (None, ""); return self.ok
     def stop(self): order.append("mirror.stop"); self.on = False; return True
     def running(self): return self.on
-def make_app(ok=True):
+    def status(self): return self.st
+def make_app(ok=True, bcd=0x0102):
     A = app.App.__new__(app.App)
     A.a = argparse.Namespace(audio=True, audio_latency=30, mirror_stay=False)
     A.audio, A.screen, A.controls, A.cap = Rec("audio"), Rec("screen"), Rec("controls"), Rec("cap")
     A.controls.next_try = 99.0
     A.mapper, A.doctor, A.logger, A.have_frame = None, None, None, True
     A.mirror, A.mirror_on, A.mirror_exit_at, A.mirror_next_check = FakeMirror(ok), False, None, 0.0
+    A.mirror_wait_until = None
     A.next_cap_try, A.toast, A.toast_until, A.running = 5.0, "", 0.0, True
     A.make_audio = lambda: Rec("newaudio")
+    vm.vita_bcd = lambda: bcd
     return A
 A = make_app()
 A.toggle_mirror(10.0)
 check("Mirror on: release order audio, screen, controls (NEUTRAL), capture, then worker",
       order == ["audio.stop", "screen.close", "controls.stop", "cap.close", "mirror.start"], order)
 check("Mirror on: state", A.mirror_on and A.cap is None and not A.have_frame)
-check("Mirror on: window closes back to Steam", A.mirror_exit_at is not None)
+check("Mirror starting: the window stays until the worker says running", A.mirror_exit_at is None and "STARTING" in A.toast)
+A.mirror_tick(11.5)
+check("still starting: window stays", A.running and A.mirror_exit_at is None)
+A.mirror.st = ("running", "pipewire")
+A.mirror_tick(12.0)
+check("worker running: window closes back to Steam soon", A.mirror_exit_at is not None and "MIRROR ON" in A.toast)
 A.mirror_tick(A.mirror_exit_at + 0.01)
 check("window closes at the set time", not A.running)
 A.running = True; del order[:]
@@ -186,12 +194,57 @@ A = make_app(ok=False); del order[:]
 A.toggle_mirror(1.0)
 check("worker failed to start: back to normal with a message",
       not A.mirror_on and "MIRROR FAILED" in A.toast and "newaudio.start" in order and A.mirror_exit_at is None)
-A = make_app(); A.toggle_mirror(1.0); A.mirror_exit_at = None; A.mirror.on = False; del order[:]
+# the 11:17 PM case: the worker started, found the old plugin and exited
+A = make_app(bcd=None); A.toggle_mirror(1.0); del order[:]
+A.mirror.st = ("failed", "plugin advertises 0x0101: it cannot receive frames"); A.mirror.on = False
+A.mirror_tick(2.0)
+check("worker failed: Vita Link stays open with the reason, normal mode resumes",
+      A.running and not A.mirror_on and A.mirror_exit_at is None and "0X0101" in A.toast and "newaudio.start" in order, A.toast)
+A = make_app(bcd=None); A.toggle_mirror(1.0); A.mirror.on = False; del order[:]
+A.mirror_tick(2.0)
+check("worker died without a status: stays open, says so", A.running and not A.mirror_on and "WORKER EXITED" in A.toast)
+A = make_app(bcd=None); A.toggle_mirror(1.0)
+A.mirror_tick(1.0 + A.MIRROR_WAIT_S + 0.1)
+check("worker never answers: stopped, back to normal", not A.mirror_on and "NO ANSWER" in A.toast and A.running)
+A = make_app(bcd=0x0101); del order[:]
+A.toggle_mirror(1.0)
+check("old plugin (0x0101) on the Vita: Mirror not started, nothing released, clear message",
+      not A.mirror_on and order == [] and "NOT THE MIRROR BUILD" in A.toast and "RESTART THE VITA" in A.toast, A.toast)
+A = make_app(); A.toggle_mirror(1.0); A.mirror.st = ("running", ""); A.mirror_tick(2.1)
+A.mirror_exit_at = None; A.mirror.on = False; A.mirror.st = ("stopped", "(code 3)"); del order[:]
 A.mirror_tick(100.0)
 check("worker ended by itself (unplug / Vita stop): app resumes", not A.mirror_on and "MIRROR ENDED" in A.toast and "newaudio.start" in order)
 A = make_app(); A.mapper = object(); del order[:]
 A.toggle_mirror(1.0)
 check("no Mirror while the mapper is open", not A.mirror_on and order == [])
+
+# ---------------------------------------------------------------- 6. uinput ioctl arguments (EINVAL on the Deck)
+import fcntl as _fcntl
+seen = []
+real_ioctl = _fcntl.ioctl
+_fcntl.ioctl = lambda fd, req, arg=0, *r: seen.append((req, arg))
+pad = vm.VirtualPad.__new__(vm.VirtualPad); pad.fd = 99; pad.previous = {}
+pad._configure(b"Vita Link Mirror")
+_fcntl.ioctl = real_ioctl
+bits = [a for r, a in seen if r in (vm.VirtualPad.UI_SET_EVBIT, vm.VirtualPad.UI_SET_KEYBIT, vm.VirtualPad.UI_SET_ABSBIT)]
+check("uinput: UI_SET_*BIT get the number itself, not a buffer (pointer -> EINVAL)", bits and all(isinstance(a, int) for a in bits), bits[:3])
+check("uinput: EV_KEY and EV_ABS enabled", (vm.VirtualPad.UI_SET_EVBIT, vm.EV_KEY) in seen and (vm.VirtualPad.UI_SET_EVBIT, vm.EV_ABS) in seen)
+check("uinput: device created last", seen[-1][0] == vm.VirtualPad.UI_DEV_CREATE)
+
+# ---------------------------------------------------------------- 7. worker status file
+st = os.path.join(tempfile.mkdtemp(), "status")
+class NoVita(vm.NullLink):
+    def open(self): raise vm.MirrorError("no-mirror", "plugin advertises 0x0101: it cannot receive frames")
+vm.MirrorLink = lambda *a, **k: NoVita()
+code = vm.run(args_for(status_file=st, duration=1))
+check("worker: old plugin -> status 'failed <reason>'", code == 2 and open(st).read().startswith("failed plugin advertises 0x0101"), open(st).read())
+code = vm.run(args_for(status_file=st, duration=1, dry_run=True))
+check("worker: dry run reached running then stopped", code == 0 and open(st).read().startswith("stopped"), open(st).read())
+vm.MirrorLink = real
+w3 = mm.MirrorWorker(tempfile.mkdtemp(), run=fake_run, which=lambda n: "/usr/bin/" + n)
+check("worker command passes the status file", "--status-file" in w3.command() and w3.status_path in w3.command())
+open(w3.status_path, "w").write("running pipewire\n")
+check("status() parses", w3.status() == ("running", "pipewire"))
 
 check("View+R1 is a hotkey the mapper warns about", "RB" in vmap.SELECT_COMBO_SHADOWED)
 src = open("vitalink_app.py").read()

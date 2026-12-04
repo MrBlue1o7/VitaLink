@@ -3,6 +3,13 @@
 ## Vita Link (Steam Deck app)
 
 ### 0.5.0 (in development, branch feature/visual-mapper)
+- **Fix: View+R1 closed Vita Link and "nothing happened" on the Vita.** Vita Link closed its window
+  right after launching the Mirror worker, so a worker that failed at once (here: the Vita still ran the
+  old 0x0101 plugin) died unseen. Vita Link now checks the Vita's plugin first (bcdDevice 0x0102 needed;
+  0x0101 says "restart the Vita"), then shows "STARTING MIRROR..." and closes only after the worker
+  writes `running` to `.mirror-status`; a failure stays on screen with its reason and normal mode
+  resumes. Also fixed the virtual gamepad on SteamOS (uinput `UI_SET_*BIT` got a buffer pointer
+  instead of the number: EINVAL, so Vita input would never have reached games).
 - **Mirror is now a mode inside Vita Link** (Deck screen on the Vita), built for Steam Game Mode.
   View/Select + R1 (F9 on a keyboard; R1 is not sent to the Vita while View is held) releases the Vita
   (audio loopback off, NEUTRAL, controls closed, UVC capture stopped), starts a headless worker as the

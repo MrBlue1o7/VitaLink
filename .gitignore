@@ -8,3 +8,4 @@ out/
 deck/mappings/
 deck/.active-mapping
 .mirror-worker.pid
+.mirror-status
