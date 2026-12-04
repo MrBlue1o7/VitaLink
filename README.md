@@ -269,8 +269,9 @@ see their result later.
 `LSFG_DEBUG`, `LSFG_LAUNCHER`.
 
 **Check it works:** open `last-run.log` after a run. You want `GL=zink Vulkan ...`,
-`frame generation lsfg config: private copy ... present mode fifo` and `lsfg-vk: ... Present Mode: 2`
-(2 = FIFO; 1 was mailbox). If the screen freezes or the picture is wrong, quit and start once with
+`frame generation lsfg config: private copy ... present mode fifo`, `lsfg-vk: Loaded configuration ...`
+and **no** `! Present Mode:` line (lsfg-vk only prints that line for a non-vsync mode; the plugin's mailbox
+profile printed `! Present Mode: 1`). If the screen freezes or the picture is wrong, quit and start once with
 `LSFG_DEBUG=1` in `vitalink.conf`; `last-run.log` then gets an `lsfg:` line every second (control ticks,
 presents by cause, longest gaps) plus Vulkan and Mesa messages. Send that log with the problem.
 

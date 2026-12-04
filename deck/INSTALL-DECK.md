@@ -157,7 +157,8 @@ itself runs at 60. A whole multiplier cannot do 50 -> 60 with about 10 generated
 this plugin version does not have.
 
 Check: `last-run.log` shows `GL=zink Vulkan ...`, `frame generation lsfg config: private copy ... fifo` and
-`lsfg-vk: ... Present Mode: 2`. For trouble, start once with `LSFG_DEBUG=1` (in `vitalink.conf`): an `lsfg:` line a
+`lsfg-vk: Loaded configuration ...` and no `! Present Mode:` line (lsfg-vk prints it only for a non-vsync mode;
+the plugin's mailbox profile printed `! Present Mode: 1`). For trouble, start once with `LSFG_DEBUG=1` (in `vitalink.conf`): an `lsfg:` line a
 second (control ticks, presents by cause) and Vulkan/Mesa logging go into `last-run.log`.
 
 Rollback: clear the shortcut's launch options. To return to the previous version, restore the backup folder the
