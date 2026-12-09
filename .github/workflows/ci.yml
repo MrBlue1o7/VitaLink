@@ -107,16 +107,27 @@ jobs:
         run: |
           export HOME="$(mktemp -d)"
           A="$HOME/.local/share/applications"; mkdir -p "$A"
-          printf 'Exec=python3 "%s/VitaLink-next/vitalink_mirror.py"\n' "$HOME" > "$A/vitalink-mirror-VitaLink-next.desktop"
+          printf 'Exec=python3 "%s/VitaLink-test/vitalink_mirror.py"\n' "$HOME" > "$A/vitalink-mirror-VitaLink-test.desktop"
           printf 'Exec=python3 "%s/VitaLink/vitalink_mirror.py"\n' "$HOME" > "$A/vitalink-mirror.desktop"
-          VITALINK_DEST="$HOME/VitaLink-next" ./deck/install-deck.sh
-          test ! -e "$A/vitalink-mirror-VitaLink-next.desktop"
+          VITALINK_DEST="$HOME/VitaLink-test" ./deck/install-deck.sh
+          test ! -e "$A/vitalink-mirror-VitaLink-test.desktop"
           test -e "$A/vitalink-mirror.desktop"
-          test -x "$A/vitalink-VitaLink-next.desktop"
-          test ! -e "$HOME/VitaLink-next/vitalink-mirror.desktop.in"
+          test -x "$A/vitalink-VitaLink-test.desktop"
+          test ! -e "$HOME/VitaLink-test/vitalink-mirror.desktop.in"
 
-      - name: Release archive builds
-        run: ./deck/package.sh
+      - name: Release archive builds, is reproducible and has the right contents
+        run: |
+          ./deck/package.sh dist-a
+          ./deck/package.sh dist-b
+          sha256sum dist-a/vitalink-*.tar.gz dist-b/vitalink-*.tar.gz
+          test "$(sha256sum dist-a/vitalink-*.tar.gz | cut -d' ' -f1)" = "$(sha256sum dist-b/vitalink-*.tar.gz | cut -d' ' -f1)" \
+            || (echo "two builds differ: the archive is not reproducible" && exit 1)
+          tar tzf dist-a/vitalink-*.tar.gz > archive-files.txt
+          grep -qE '^VitaLink-[^/]+/LICENSE$' archive-files.txt
+          grep -qE '^VitaLink-[^/]+/NOTICE$' archive-files.txt
+          grep -qE '^VitaLink-[^/]+/install-deck\.sh$' archive-files.txt
+          if grep -E '/(tests/|last-run\.log|package\.sh|\.audio-loopback\.state)' archive-files.txt; then echo "unexpected files in the archive"; exit 1; fi
+          ./deck/package.sh
 
 
       - name: Upload downloadable Steam Deck package

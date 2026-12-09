@@ -70,7 +70,7 @@ check("X axes are not touched (full left stays left)", A.build_desired(1.3).get(
 IDS["v"] = (0x045E, 0x028E); IDS["name"] = b"Xbox 360 Controller"; IDS["path"] = b"/dev/input/event9"
 B = make_app(); AX.clear(); AX[LY] = -32768
 check("other pads: -32768 stays full up", B.build_desired(2.0).get("stick:left-stick") == (128, 0))
-# Game Mode: Steam's virtual pad, renamed by SDL to "Steam Deck Controller" 28de:1205, but evdev (Avrey's case)
+# Game Mode: Steam's virtual pad, renamed by SDL to "Steam Deck Controller" 28de:1205, but evdev (the maintainer's case)
 IDS["v"] = (0x28DE, 0x1205); IDS["name"] = b"Steam Deck Controller"; IDS["path"] = b"/dev/input/event12"
 G = make_app()
 check("Steam virtual pad (evdev) is not unwrapped", G.pad_wraps() is False)

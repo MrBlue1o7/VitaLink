@@ -6,7 +6,9 @@ cable. Controls go back to the Vita over the same cable (vitastream-vitalink plu
 lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
 You need: the Vita set up as described in the main README, the Vita plugged into the Deck (USB-C hub or
-adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.gz` from the releases page.
+adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.gz` from the releases page. The Vita needs the
+`vitastream_vitalink.skprx` from [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+(see the main README, step 1).
 
 ## Install
 1. Copy the archive to the Deck (download it in Desktop Mode, or send it with Warpinator, scp, a USB stick...).
@@ -97,8 +99,9 @@ USB cable as the picture and sound (HUD: `USB OK`). Without it, or if the Deck m
 Vita's USB device, it uses Wi-Fi exactly like v0.3 (HUD: `NET OK`). Never both at once.
 `CONTROLS=auto|usb|wifi` in vitalink.conf.
 
-On many SteamOS installs, wired controls work with no extra permission (the overlay
-says `USB OK`). Try that first.
+Try it first without any extra permission: the overlay says `USB OK` when wired controls work. The
+maintainer has only checked this on one Deck (SteamOS 3.9.5), so whether a stock install needs the udev rule
+below is **unverified**. Please say in your report which it was.
 
 If the overlay stays on `NET OK` (Wi-Fi fallback) or the installer reports that
 libusb cannot open the Vita, install the udev rule once. These commands need

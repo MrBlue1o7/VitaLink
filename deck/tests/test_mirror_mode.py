@@ -161,7 +161,7 @@ class FakeMirror:
     def status(self): return self.st
 def make_app(ok=True, bcd=0x0102):
     A = app.App.__new__(app.App)
-    A.a = argparse.Namespace(audio=True, audio_latency=30, mirror_stay=False)
+    A.a = argparse.Namespace(audio=True, audio_latency=30, mirror_stay=False, experimental_mirror=True)
     A.audio, A.screen, A.controls, A.cap = Rec("audio"), Rec("screen"), Rec("controls"), Rec("cap")
     A.controls.next_try = 99.0
     A.mapper, A.doctor, A.logger, A.have_frame = None, None, None, True
@@ -209,7 +209,8 @@ check("worker never answers: stopped, back to normal", not A.mirror_on and "NO A
 A = make_app(bcd=0x0101); del order[:]
 A.toggle_mirror(1.0)
 check("old plugin (0x0101) on the Vita: Mirror not started, nothing released, clear message",
-      not A.mirror_on and order == [] and "NOT THE MIRROR BUILD" in A.toast and "RESTART THE VITA" in A.toast, A.toast)
+      not A.mirror_on and order == [] and "HAS NO MIRROR MODE" in A.toast and "EXPERIMENTAL PLUGIN BUILD" in A.toast
+      and "RESTART" not in A.toast, A.toast)
 A = make_app(); A.toggle_mirror(1.0); A.mirror.st = ("running", ""); A.mirror_tick(2.1)
 A.mirror_exit_at = None; A.mirror.on = False; A.mirror.st = ("stopped", "(code 3)"); del order[:]
 A.mirror_tick(100.0)
@@ -217,6 +218,27 @@ check("worker ended by itself (unplug / Vita stop): app resumes", not A.mirror_o
 A = make_app(); A.mapper = object(); del order[:]
 A.toggle_mirror(1.0)
 check("no Mirror while the mapper is open", not A.mirror_on and order == [])
+
+# ---------------------------------------------------------------- 5b. v0.5.0: Mirror is hidden unless EXPERIMENTAL_MIRROR=1
+A = make_app(); A.a.experimental_mirror = False; del order[:]
+A.toggle_mirror(1.0)
+check("flag off: Select+R1 / F9 starts nothing and releases nothing", not A.mirror_on and order == [] and A.mirror_wait_until is None, order)
+check("flag off: short 'not in this release' toast, no 'restart the Vita' message",
+      "ISN'T IN THIS RELEASE" in A.toast and "RESTART" not in A.toast and A.toast_until == 4.0, A.toast)
+check("flag off: the window and the Vita's controls/audio/video stay as they were", A.running and A.have_frame and A.cap is not None)
+A = make_app(); A.a.experimental_mirror = False; A.mirror_on = True; A.mirror.on = True; del order[:]
+A.toggle_mirror(1.0)
+check("flag off but a worker is left running: it can still be stopped", order[0] == "mirror.stop" and not A.mirror_on, order)
+src = open("vitalink_app.py").read()
+check("flag defaults to off (conf EXPERIMENTAL_MIRROR or env VITALINK_EXPERIMENTAL_MIRROR)",
+      'yes("EXPERIMENTAL_MIRROR")' in src and "VITALINK_EXPERIMENTAL_MIRROR" in src)
+check("START_MODE=mirror only starts Mirror with the flag on", 'getattr(self.a, "experimental_mirror", False)\n                    and getattr(self.a, "start_mode"' in src)
+check("overlay hint is added only with the flag on", 'if getattr(self.a, "experimental_mirror", False):\n            lines.insert' in src
+      and '"MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)",\n                 self.screen.hud()' not in src)
+conf = open("vitalink.conf.example").read()
+check("example conf documents the flag, commented out (off)", "#EXPERIMENTAL_MIRROR=0" in conf and "\nEXPERIMENTAL_MIRROR=" not in conf)
+check("shipped vitalink.conf does not enable it", "EXPERIMENTAL_MIRROR=1" not in open("vitalink.conf").read())
+check("main() reads the flag into a.experimental_mirror", "a.experimental_mirror =" in src)
 
 # ---------------------------------------------------------------- 6. uinput ioctl arguments (EINVAL on the Deck)
 import fcntl as _fcntl

@@ -26,7 +26,7 @@ WIFI_SAVER=0
 AUDIO=on
 # Audio buffer in ms. Lower = less delay, too low = crackle. 30 works well.
 AUDIO_LATENCY_MS=30
-# v0.5.3: crunchy sound right after plugging the Vita in: once its audio has flowed steadily this many
+# crunchy sound right after plugging the Vita in: once its audio has flowed steadily this many
 # seconds, the loopback is loaded again (like restarting Vita Link did). 0 = off.
 #AUDIO_SETTLE_S=3
 # 1 = write every command sent to ~/VitaLink/vitalink.log (for troubleshooting)
@@ -82,18 +82,19 @@ MOUSE=touch
 # shows the last state sent on its SENT line.
 #TRACE_INPUT=0
 
-# ---- v0.5.3 Mirror (Deck screen on the Vita; needs the VITALINK_MIRROR=1 plugin build, bcdDevice 0x0102)
-# In Vita Link: View/Select + R1 (or F9) starts Mirror. A background worker (systemd user unit
-# "vitalink-mirror") takes over the Vita's USB, Vita Link's window closes, and you launch a game in Steam.
-# Stop: open Vita Link again and press View + R1, or hold SELECT + START on the Vita for 2 s.
-# START_MODE=mirror starts Vita Link straight into Mirror. MIRROR_SOURCE: pipewire (Game Mode screen,
-# default), kmsgrab / x11grab (Desktop Mode), test (a test pattern, checks the USB link only).
-# MIRROR_STAY=1 keeps Vita Link's window open after Mirror starts (Desktop Mode).
+# ---- Mirror (EXPERIMENTAL, hidden in v0.5.0: Deck screen on the Vita) --------------------------------
+# NOT part of the v0.5.0 release: it needs a separate plugin build (VITALINK_MIRROR=1, bcdDevice 0x0102)
+# that has not been validated on hardware. Off unless EXPERIMENTAL_MIRROR=1; with it off, Select+R1 (F9)
+# only shows "Mirror isn't in this release" and START_MODE=mirror is ignored. See docs/mirror-setup.md.
+# With it on: View/Select + R1 (or F9) starts a background worker (systemd user unit "vitalink-mirror")
+# that takes over the Vita's USB; stop it from Vita Link with View + R1, or hold SELECT + START on the Vita.
+# MIRROR_SOURCE: pipewire (Game Mode screen, default), kmsgrab / x11grab (Desktop Mode), test (test pattern).
+#EXPERIMENTAL_MIRROR=0
 #START_MODE=normal
 #MIRROR_SOURCE=pipewire
 #MIRROR_STAY=0
 
-# ---- v0.5.3 frame generation (Decky LSFG-VK / Lossless Scaling; run-lsfg.sh) ------------------------
+# ---- frame generation (Decky LSFG-VK / Lossless Scaling; run-lsfg.sh) ------------------------
 # lsfg-vk only works on Vulkan, Vita Link draws with OpenGL, so run-lsfg.sh runs Vita Link's OpenGL through
 # Zink and then starts it through the Decky plugin's ~/lsfg script. Steam launch option for the shortcut:
 #   /home/deck/VitaLink/run-lsfg.sh %command%        (normal start: leave the launch option empty)

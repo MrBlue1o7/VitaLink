@@ -1,5 +1,7 @@
 # Mirror mode: your Deck's screen on the Vita
 
+> **Experimental, not in the v0.5.0 release.** Mirror is hidden by default (`EXPERIMENTAL_MIRROR=1` enables it) and has not been validated on real hardware. See [mirror-setup.md](mirror-setup.md).
+
 Vita Link normally sends the Vita's screen to the Deck. **Mirror mode turns it
 around:** the Deck's screen goes to the Vita's panel, and the Vita's buttons and
 sticks come back so the game on the Deck is playable handheld. One cable, no

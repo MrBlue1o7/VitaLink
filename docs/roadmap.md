@@ -253,7 +253,7 @@ sync behind the more fundamental milestones above.
 | Compatibility matrix | **started.** `docs/compatibility.md` defines evidence levels and the six-step test recipe, and a dedicated issue form collects the rig. Rows still need real hardware testing. |
 | "Why isn't it working?" | **done for the host side.** `deck/vitalink_doctor.py`, `--doctor`, `--doctor-report`, and Select + D-pad Right in the app. It states plainly what it cannot prove, because USB input is one-way. |
 | Vita installer | **safety core done and tested.** `src/tai_config.c` inspects, plans, diffs, edits byte-for-byte, verifies and checksums `config.txt`; `docs/vita-installer.md` is the VPK design and the on-device test plan. No VPK yet, no device trials. |
-| Version alignment | **partly done.** The app header, install text and changelog now agree (0.5.0-dev); a release pass still has to set one version everywhere, including the archive name. |
+| Version alignment | **done for 0.5.0.** The app, installer banner, install guide, README, changelog and archive name all say 0.5.0 (the tag must match `VERSION`; the release workflow checks it). |
 | Desktop Linux | still a port rather than a test: needs a camera/audio/permission pass on a real distribution. |
 | Windows, macOS, Android | unchanged; each needs new capture and audio backends, not a packaging step. |
 | Extension API, profile catalogue, automatic per-game switching, bidirectional sync | unchanged; all still depend on a Vita-to-host readback path that does not exist yet. |

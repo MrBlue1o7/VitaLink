@@ -9,7 +9,10 @@ OUT="${1:-$HERE/../dist}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 STAGE="$WORK/VitaLink-$VERSION"
 mkdir -p "$STAGE"
-tar -C "$HERE" --exclude=__pycache__ --exclude=tests --exclude=package.sh -cf - . | tar -C "$STAGE" -xf -
+# Tracked files only (a local vitalink.conf edit is fine, untracked conf/logs/state can never ship).
+git -C "$HERE" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "package.sh needs a git checkout" >&2; exit 1; }
+git -C "$HERE" ls-files -z -- . | grep -zv -e '^tests/' -e '^package\.sh$' | tar -C "$HERE" --null -T - -cf - | tar -C "$STAGE" -xf -
+cp "$HERE/../LICENSE" "$STAGE/LICENSE"; cp "$HERE/../NOTICE" "$STAGE/NOTICE"
 python3 -m pip download --quiet --no-deps --only-binary=:all: \
   --platform manylinux2014_x86_64 --python-version 3.11 \
   PySDL2==0.9.17 pysdl2-dll==2.32.10 -d "$WORK/wheels"

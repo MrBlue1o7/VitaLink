@@ -14,7 +14,7 @@ the Vita over the same cable. It is made of two parts:
 
 ![Vita Link status overlay over live Vita video](docs/images/overlay-pocket-mortys.png)
 
-*Vita Link 0.1 with the status overlay open (IP address redacted).*
+*Vita Link with the status overlay open (IP address redacted).*
 The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocket-mortys.png); replace that file (or change the path here) to update it. Hide any IP address first.
 
 ## Features
@@ -33,9 +33,31 @@ The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocke
 - **"Why isn't it working?" doctor** (Select + D-pad Right, or `--doctor`): checks SDL, libusb, the
   Vita's USB device and input interface, the plugin version, video, audio and controls, and prints a
   repair step for each. The report is redacted, so it can be pasted into an issue.
-- **Mirror mode (experimental)** sends the Deck's screen to the Vita and routes Vita controls back to
-  a virtual Deck gamepad. It requires a custom VitaSDK build and has not been validated on hardware;
-  see [the setup and status guide](docs/mirror-setup.md) before attempting it.
+- **Visual control mapper** (Select + D-pad Up) and an optional, off-by-default
+  [frame generation launcher](#frame-generation-optional-off-by-default) for Decky LSFG-VK.
+
+Mirror mode (the Deck's screen on the Vita) is **not part of this release**; see
+[Not in this release](#not-in-this-release-mirror-mode).
+
+## Quick start
+
+Early release, tested on one setup so far (see [Compatibility](#compatibility)). You need a Vita with
+HENkaku/Ensō and taiHEN, and a Steam Deck.
+
+1. **Vita:** install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11).
+2. **Vita plugin:** download `vitastream_vitalink.skprx` from
+   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   and copy it to `ur0:tai/` with VitaShell (Select for USB mode). Under `*KERNEL` in `ur0:tai/config.txt`
+   add `ur0:tai/vitastream_vitalink.skprx`, comment out any `vitastream.skprx` or `udcd_uvc.skprx` line,
+   and reboot the Vita. Hold **L** at power-on to skip plugins if it ever misbehaves.
+3. **Deck, in Desktop Mode:** download `vitalink-0.5.0-x86_64.tar.gz` (and `SHA256SUMS`) from the
+   [releases](https://github.com/MrBlue1o7/VitaLink/releases), check it with `sha256sum -c SHA256SUMS`,
+   then run `tar xzf vitalink-0.5.0-x86_64.tar.gz` and `./VitaLink-0.5.0/install-deck.sh`.
+4. **Steam:** *Games > Add a Non-Steam Game to My Library*, tick **Vita Link**, plug the Vita in
+   (USB-C hub or adapter, data cable), launch it from Steam and pick the **Gamepad with Mouse Trackpad**
+   template. The overlay (Select + Y) should say `USB OK`; if it says `NET OK`, see the udev note below.
+5. **Something wrong?** Press Select + D-pad Right for the doctor, or run
+   `~/VitaLink/vitalink_app.py --doctor`. To uninstall, see [How do I uninstall?](#how-do-i-uninstall).
 
 ## How it works
 
@@ -51,7 +73,7 @@ vitacompanion and releases everything if packets stop for 250 ms. See
 ## Requirements
 
 **PS Vita**
-- Firmware 3.60-3.74 with HENkaku/Ensō and taiHEN
+- Firmware 3.60 tested; 3.61-3.74 expected, not device-tested; with HENkaku/Ensō and taiHEN
 - [vitastream-vitalink](https://github.com/MrBlue1o7/vitastream-vitalink/releases) plugin, loaded instead
   of stock vitastream (stock vitastream works for video and audio, with Wi-Fi controls only)
 - [vitacompanion](https://github.com/devnoname120/vitacompanion) 1.11, required for all controls
@@ -67,7 +89,7 @@ vitacompanion and releases everything if packets stop for 250 ms. See
 | Component | Tested | Not yet tested |
 |---|---|---|
 | Vita model | PS Vita Slim (PCH-2000) | PS Vita 1000 (OLED), PS TV |
-| Firmware | 3.60, Ensō, taiHEN | 3.61-3.74 |
+| Firmware | 3.60, Ensō, taiHEN | 3.61-3.74 (expected, not device-tested; 3.65 has a user report only) |
 | Input injection | vitacompanion 1.11 | other vitacompanion versions (the plugin refuses unknown ABIs) |
 | Host | Steam Deck, SteamOS 3.9.5 | Steam Deck OLED, other SteamOS versions, desktop Linux |
 | Connection | USB-C hub + micro-USB cable | direct USB-C to micro-USB cable, other hubs |
@@ -82,8 +104,9 @@ it is not the same thing as the plugin's static firmware coverage.
 
 1. Install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11) if you have not already
    (its release has `vitacompanion.suprx` and `vitacompanion_kernel.skprx`; follow that project's README).
-2. Download `vitastream_vitalink.skprx` from the
-   [plugin releases](https://github.com/MrBlue1o7/vitastream-vitalink/releases).
+2. Download `vitastream_vitalink.skprx` from
+   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   (check it against that release's `SHA256SUMS`).
 3. Copy it to `ur0:tai/` with [VitaShell](https://github.com/TheOfficialFloW/VitaShell):
    - **USB:** in VitaShell press Select to start USB mode, then copy the file from your computer into `ur0:tai/`.
    - **FTP:** in VitaShell press Start, turn FTP on, and upload the file to `ur0:tai/` with an FTP client.
@@ -106,6 +129,11 @@ If the Vita ever fails to boot after a plugin change, hold **L** while powering 
    Everything goes into `~/VitaLink`. Nothing system-wide is changed, so SteamOS updates do not remove it.
 3. In Steam, choose **Games > Add a Non-Steam Game to My Library**, tick **Vita Link** and add it.
 4. Launch it from Steam and pick the **Gamepad with Mouse Trackpad** controller template.
+5. **Wired controls and udev (unverified):** if the overlay says `NET OK` instead of `USB OK`, the Deck may
+   not be allowed to open the Vita's USB device. Installing the udev rule below (needs `sudo`; type your own
+   password) is the fix in the instructions, but it has only been checked on the maintainer's Deck, so
+   whether a stock install needs it is **unverified**. See
+   [INSTALL-DECK.md](deck/INSTALL-DECK.md#v04-controls-over-the-usb-cable).
 
 Full details: [deck/INSTALL-DECK.md](deck/INSTALL-DECK.md).
 
@@ -329,33 +357,36 @@ python3 tests/test_protocol_vectors.py
 
 ## Known issues
 
+This is an early release. Please report what you see (the bug template asks for the doctor output and
+`last-run.log`).
+
+- **LBP (LittleBigPlanet) down-stick issue, parked.** Pushing the left stick all the way down has changed
+  layers wrongly in LBP. A fix for the Deck's stick Y wrap is in, and `STICK_RANGE_CAP=2-253` is an opt-in
+  workaround, but the LBP behaviour is not closed.
+- **Audio keeps playing after closing Vita Link from Steam (Game Mode).** A cleanup helper unloads it
+  within about 10 s; that fix has not been confirmed on a clean release install.
+- **Crunchy audio right after plugging the Vita in.** Vita Link reloads the audio loopback once after the
+  first 3 seconds (`AUDIO_SETTLE_S`); not yet confirmed on a clean release install. Restarting Vita Link
+  clears it.
 - **Audio sometimes fails to start after quick replugs.** The Deck then plays static or nothing while the
-  Vita keeps using its own speakers. Starting the plugin's audio from the USB callback can fail after rapid
-  reconnects. Workaround: plug the Vita in, wait about 5 seconds, then open Vita Link; if it happens, reopen
-  Vita Link.
+  Vita keeps using its own speakers. The plugin v2.3-vl3 starts audio in its own thread with retries, which
+  should fix it; unconfirmed. Workaround: plug the Vita in, wait about 5 seconds, then open Vita Link.
+- **Select+Y (overlay) can freeze the picture when frame generation is on.** Seen once with `run-lsfg.sh`;
+  not reproduced or explained. Start with `LSFG_DEBUG=1` and send `last-run.log` if it happens.
 - **Controls thread crash on replug.** 0.4.4 serializes every libusb call, which fixed the common crash, but
   a crash was still seen once afterwards. Under investigation.
 - **FULL mode is not a steady 60 FPS** (see Performance). Use SMOOTH or 896x504 for 60 FPS games and 30 FPS for 30 FPS games.
+- **Mirror mode is not included** in this release (see below).
 
-## Mirror mode (v0.5, experimental)
+## Not in this release: Mirror mode
 
-The other direction: **your Deck's screen on the Vita**, with the Vita's buttons and sticks driving
-whatever is running on the Deck. No network, no second app on the Vita — the plugin's vendor
-interface gets an alternate setting that carries frames instead of control packets.
-
-```sh
-python3 ~/VitaLink/vitalink_mirror.py                 # 480x272 at 30 fps
-python3 ~/VitaLink/vitalink_mirror.py --source test   # works without a compositor
-python3 ~/VitaLink/vitalink_mirror.py --dry-run --headless --duration 5
-```
-
-It needs a plugin built with `VITALINK_MIRROR=1` (`bcdDevice 0x0102`) and `/dev/uinput` writable so
-the Vita looks like a normal gamepad to the game. The window reports what is connected, what is not,
-and what to do about it, then shows the outgoing picture with live frames/s, Mbit/s, latency and
-drops. Setup, options, the control mapping and the troubleshooting table are in
-[docs/mirror.md](docs/mirror.md); the firmware side is
-[docs/mirror.md](https://github.com/MrBlue1o7/vitastream-vitalink/blob/vitalink/docs/mirror.md) in the
-plugin repository.
+Mirror (the Deck's screen on the Vita, with the Vita's buttons driving the Deck) is **experimental and
+hidden**. The code is still in the repository but off unless you set `EXPERIMENTAL_MIRROR=1` in
+`vitalink.conf`; with it off, Select + R1 only shows "Mirror isn't in this release". It needs a separate
+plugin build (`VITALINK_MIRROR=1`, `bcdDevice 0x0102`) that is not published, and it has **not been
+validated on a real Vita**: the plugin would write into the display framebuffer. Do not use it on a Vita
+you cannot recover with VitaShell. Notes for developers are in [docs/mirror-setup.md](docs/mirror-setup.md)
+and [docs/mirror.md](docs/mirror.md).
 
 ## Troubleshooting: the doctor
 
@@ -397,9 +428,13 @@ and only if that file is not already there (two default lines, `screen=on` and
 `speakers=on`). Diagnostic builds also write a log at
 `ux0:data/vitastream_diag.txt`; the release `.skprx` is not a diagnostic build.
 
-The plugin is GPL-3.0, the source is public, and release builds are
-reproducible: `./build_vitalink.sh` on tag `v2.3-vl2` produces the published
-`vitastream_vitalink.skprx` (SHA-256 `372507bc…`, listed on the release).
+The default plugin build does not write the display framebuffer (only the separate, unpublished
+experimental Mirror build does, see [Not in this release](#not-in-this-release-mirror-mode)); it reads the
+screen for capture and switches the backlight.
+
+The plugin is GPL-3.0, the source is public, and release builds are reproducible with the same VitaSDK:
+`./build_vitalink.sh` on a release tag produces the published `vitastream_vitalink.skprx`, whose SHA-256 is
+listed on the release page (checked for `v2.3-vl2`, which gives `372507bc…`).
 
 If the Vita fails to boot after you install it, hold **L** while powering on
 to skip plugins, then open VitaShell, comment out or delete the
@@ -426,7 +461,7 @@ Type the `sudo` password yourself when prompted.
 
 ## Version history
 
-See [CHANGELOG.md](CHANGELOG.md). Each version is tagged (`v0.1` to `v0.4.4`)
+See [CHANGELOG.md](CHANGELOG.md). Each version is tagged (`v0.1` to `v0.5.0`)
 with its Deck archive attached to the release.
 
 ## Credits
@@ -436,6 +471,7 @@ with its Deck archive attached to the release.
 - [Xerpi](https://github.com/xerpi) for [vita-udcd-uvc](https://github.com/xerpi/vita-udcd-uvc), the original
   USB video plugin
 - [PyUSB](https://github.com/pyusb/pyusb), [PySDL2](https://github.com/py-sdl/py-sdl2) and [SDL](https://www.libsdl.org)
+- [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk), Decky LSFG-VK and Lossless Scaling, used only by the optional frame generation launcher
 - The HENkaku, taiHEN and VitaSDK teams
 
 ## License

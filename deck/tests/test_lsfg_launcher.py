@@ -98,8 +98,8 @@ r = run([])
 check("no command -> usage and exit 2", r.returncode == 2 and "usage" in r.stderr)
 
 # --- the Steam form: run-lsfg.sh <launch wrapper> ... -- "<run-vitalink.sh>" (a command with its own args)
-r = run(["bash", "-c", 'echo "$0 $1 $2"', "wrapper", "--", "/home/deck/VitaLink-next/run-vitalink.sh"])
-check("Steam-style command line runs", "wrapper -- /home/deck/VitaLink-next/run-vitalink.sh" in r.stdout, r.stdout)
+r = run(["bash", "-c", 'echo "$0 $1 $2"', "wrapper", "--", "/home/deck/VitaLink-test/run-vitalink.sh"])
+check("Steam-style command line runs", "wrapper -- /home/deck/VitaLink-test/run-vitalink.sh" in r.stdout, r.stdout)
 
 # --- the app side: VITALINK_FPS
 import vitalink_app as app
@@ -115,7 +115,9 @@ check("install-deck.sh chmods run-lsfg.sh", '"$DEST/run-lsfg.sh"' in inst)
 ex = open(os.path.join(HERE, "vitalink.conf.example")).read()
 check("vitalink.conf.example documents LSFG_FPS / LSFG_ZINK / LSFG_KOPPER_DRI2",
       all(k in ex for k in ("#LSFG_FPS=", "#LSFG_ZINK=", "#LSFG_KOPPER_DRI2=")))
-check("package.sh would ship it (it excludes only tests and itself)", "--exclude=tests --exclude=package.sh" in open(os.path.join(HERE, "package.sh")).read())
+pk = open(os.path.join(HERE, "package.sh")).read()
+check("package.sh ships tracked files only, minus tests and itself", "ls-files" in pk and "-e '^tests/' -e '^package" in pk)
+check("run-lsfg.sh is a tracked file (so package.sh ships it)", subprocess.run(["git", "-C", HERE, "ls-files", "--error-unmatch", "run-lsfg.sh"], capture_output=True).returncode == 0)
 
 # =============================================================================================================
 # v0.5.3: private lsfg config (fifo), multiplier override, pacing and debug switches
