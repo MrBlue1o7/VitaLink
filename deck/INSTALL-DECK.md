@@ -1,4 +1,4 @@
-# Vita Link 0.4.4 — Steam Deck install
+# Vita Link — Steam Deck install
 
 Vita Link shows your PS Vita's screen full screen on the Steam Deck and plays its sound, over one USB
 cable. Controls go back to the Vita over the same cable (vitastream-vitalink plugin) or over Wi-Fi
@@ -6,14 +6,14 @@ cable. Controls go back to the Vita over the same cable (vitastream-vitalink plu
 lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
 You need: the Vita set up as described in the main README, the Vita plugged into the Deck (USB-C hub or
-adapter + micro-USB cable on the Vita Slim), and `vitalink-0.4.4-x86_64.tar.gz` from the releases page.
+adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.gz` from the releases page.
 
 ## Install
 1. Copy the archive to the Deck (download it in Desktop Mode, or send it with Warpinator, scp, a USB stick...).
 2. In Desktop Mode, open **Konsole** in the folder with the archive and run:
    ```
-   tar xzf vitalink-0.4.4-x86_64.tar.gz
-   ./VitaLink-0.4.4/install-deck.sh
+   tar xzf vitalink-<version>-x86_64.tar.gz
+   ./VitaLink-<version>/install-deck.sh
    ```
 3. Read the check lines it prints (SDL OK, Vita video, Vita commands, pyusb/libusb).
 4. Add it to Steam: **Steam > Games > Add a Non-Steam Game to My Library**, tick **Vita Link**, then
@@ -134,7 +134,7 @@ Needs: the Decky LSFG-VK plugin set up (its `~/lsfg` script; built against 0.12.
 from Steam, Game Mode. In Steam, open the Vita Link shortcut's Properties and set the launch options to
 exactly (your own install folder, nothing else):
 
-    /home/deck/VitaLink-next/run-lsfg.sh %command%
+    /home/deck/VitaLink/run-lsfg.sh %command%
 
 `run-lsfg.sh`:
 - runs Vita Link's OpenGL through Zink, because lsfg-vk only sees Vulkan;
@@ -161,5 +161,6 @@ Check: `last-run.log` shows `GL=zink Vulkan ...`, `frame generation lsfg config:
 the plugin's mailbox profile printed `! Present Mode: 1`). For trouble, start once with `LSFG_DEBUG=1` (in `vitalink.conf`): an `lsfg:` line a
 second (control ticks, presents by cause) and Vulkan/Mesa logging go into `last-run.log`.
 
-Rollback: clear the shortcut's launch options. To return to the previous version, restore the backup folder the
-installer made (`VitaLink-next.backup-...`, same parent folder) and keep your `vitalink.conf`.
+Rollback: clear the shortcut's launch options. The installer does not make a backup of the previous version. To
+go back to an older version, download that release's archive and run its `install-deck.sh`; your `vitalink.conf`
+is kept.

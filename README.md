@@ -230,7 +230,7 @@ format; the wrapper then uses it unchanged and says so in `last-run.log`.
 **Launch option:** in Steam, on the Vita Link shortcut's Properties, set the launch options to exactly
 this (your own install folder), nothing else:
 
-    /home/deck/VitaLink-next/run-lsfg.sh %command%
+    /home/deck/VitaLink/run-lsfg.sh %command%
 
 lsfg-vk only sees Vulkan, and Vita Link draws with OpenGL, so `run-lsfg.sh` runs the OpenGL through
 Zink (OpenGL on Vulkan). Do not paste `MESA_LOADER_DRIVER_OVERRIDE=...` or `~/lsfg` into the launch

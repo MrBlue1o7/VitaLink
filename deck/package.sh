@@ -14,5 +14,7 @@ python3 -m pip download --quiet --no-deps --only-binary=:all: \
   --platform manylinux2014_x86_64 --python-version 3.11 \
   PySDL2==0.9.17 pysdl2-dll==2.32.10 -d "$WORK/wheels"
 for w in "$WORK"/wheels/*.whl; do python3 -m zipfile -e "$w" "$STAGE/vendor/"; done
-tar -C "$WORK" -czf "$OUT/vitalink-$VERSION-x86_64.tar.gz" "VitaLink-$VERSION"
+# Reproducible: fixed order, owner and mtime (SOURCE_DATE_EPOCH, else the HEAD commit time, else 0), no gzip timestamp.
+EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$HERE" log -1 --format=%ct 2>/dev/null || echo 0)}"
+tar -C "$WORK" --sort=name --mtime="@$EPOCH" --owner=0 --group=0 --numeric-owner -cf - "VitaLink-$VERSION" | gzip -n -9 > "$OUT/vitalink-$VERSION-x86_64.tar.gz"
 echo "$OUT/vitalink-$VERSION-x86_64.tar.gz"

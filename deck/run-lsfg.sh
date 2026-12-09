@@ -2,7 +2,7 @@
 # Vita Link frame-generation launcher (Decky LSFG-VK / lsfg-vk).
 #
 # Steam launch option for the Vita Link shortcut (type exactly this, nothing else):
-#     /home/deck/VitaLink-next/run-lsfg.sh %command%
+#     /home/deck/VitaLink/run-lsfg.sh %command%
 #
 # lsfg-vk only sees Vulkan swapchains and Vita Link draws with OpenGL, so this wrapper runs Vita Link's
 # OpenGL through Zink (OpenGL on Vulkan), then hands over to the Decky plugin's ~/lsfg script (which

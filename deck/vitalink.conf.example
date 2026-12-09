@@ -96,7 +96,7 @@ MOUSE=touch
 # ---- v0.5.3 frame generation (Decky LSFG-VK / Lossless Scaling; run-lsfg.sh) ------------------------
 # lsfg-vk only works on Vulkan, Vita Link draws with OpenGL, so run-lsfg.sh runs Vita Link's OpenGL through
 # Zink and then starts it through the Decky plugin's ~/lsfg script. Steam launch option for the shortcut:
-#   /home/deck/VitaLink-next/run-lsfg.sh %command%        (normal start: leave the launch option empty)
+#   /home/deck/VitaLink/run-lsfg.sh %command%        (normal start: leave the launch option empty)
 # All optional (the environment overrides these):
 #LSFG_ZINK=1          1 = OpenGL through Zink (needed for frame generation); 0 = off
 #LSFG_KOPPER_DRI2=1   1 = LIBGL_KOPPER_DRI2=1, the usual Zink-under-gamescope workaround; 0 = off
