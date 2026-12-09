@@ -37,10 +37,11 @@ VITALINK_LOG=0
 CONTROLS=auto
 
 # --- v0.4.1 video ---
-# The Vita's USB link carries about 41-45 MB/s. Full-size 960x544 at 60 fps needs ~47 MB/s, so it
-# tops out near 50-57 fps with uneven gaps (judder). Pick per game:
+# The Vita's USB link carries about 41-45 MB/s (upstream measurement on a Mac host; not yet measured
+# on the Deck). Full-size 960x544 at 60 fps needs ~47 MB/s, so it is expected to top out near
+# 50-57 fps (Mac numbers; one Deck run measured 49.2) with uneven gaps (judder). Pick per game:
 #   30 fps games:  VIDEO_FPS=30 (full size, perfectly even, half the USB load)
-#   60 fps games:  VIDEO_SIZE=864x488 (~38 MB/s, fits a real 60; slightly softer picture)
+#   60 fps games:  VIDEO_SIZE=864x488 (~38 MB/s, expected to fit a real 60; one Deck run measured 60.1; slightly softer picture)
 # Overlay (Select+Y) shows the video mode, frames/s and frame-gap stats (GAP AVG/MAX, LATE, SKIP).
 #VIDEO_FPS=60
 #VIDEO_SIZE=960x544

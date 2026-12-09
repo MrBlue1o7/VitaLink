@@ -223,7 +223,7 @@ on a Mac host, where 960x544 capture reached 52-57 FPS depending on the port).
 FULL needs slightly more than that, so it cannot hold a steady 60 FPS; 896x504, SMOOTH
 and 30 FPS fit within it. On the Deck, one overlay reading in FULL mode showed
 51 FPS (the screenshot above, Vita Link 0.1). One run of the bench on a Steam Deck
-(2026-12-04, 8 s per mode, one game on screen) delivered **49.2 FPS in FULL, 60.1 FPS in SMOOTH and
+(2026-12-04, 8 s per mode, one game on screen; one run, raw output not included) delivered **49.2 FPS in FULL, 60.1 FPS in SMOOTH and
 30.0 FPS in 30 FPS mode**, with frame gaps of 20.3, 16.7 and 33.4 ms. The *distinct* (changed)
 frames in that run were only 25-30 a second in every mode: the game on the Vita was drawing about
 30 new pictures a second, so most of the 49 or 60 delivered frames were repeats. What counts is the
@@ -238,7 +238,7 @@ calculated / measured on one setup / reproduced, and a template for contributing
 
 | Measurement | Result | How to measure |
 |---|---|---|
-| Wi-Fi controls, command round trip | median about 7 ms, spikes of 150-460 ms | vitacompanion acknowledgement time, shown as ACK in the overlay (measured during development on home Wi-Fi) |
+| Wi-Fi controls, command round trip | median about 7 ms, spikes of 150-460 ms | vitacompanion acknowledgement time, shown as ACK in the overlay (measured during development on home Wi-Fi; raw data not included) |
 | USB controls, Deck to Vita | not yet measured | with `VITA_SCREEN=on`, film the Deck's buttons and the Vita's own screen together with a 240 FPS camera and count frames from press to reaction; repeat with `CONTROLS=wifi` to compare |
 | Video, Vita to Deck screen | not yet measured | film a running timer on the Vita screen next to its picture on the Deck (with `VITA_SCREEN=on`) and compare |
 | Deck battery drain | not yet measured | on battery, log `cat /sys/class/power_supply/BAT1/power_now` (µW) every 10 s for 30 minutes with Vita Link running, and again idle, then compare |
@@ -326,7 +326,7 @@ make -C tests test-vitalink                  # host unit tests for the input pat
 
 Release builds are reproducible: building tag `v2.3-vl2` with `build_vitalink.sh`
 produces the same `vitastream_vitalink.skprx` as the release
-(SHA-256 `372507bc…`).
+(SHA-256 `372507bc…`). This was checked for v2.3-vl2 only, not yet for v2.3-vl3.
 
 ### Deck app
 
@@ -433,7 +433,7 @@ screen for capture and switches the backlight.
 
 The plugin is GPL-3.0, the source is public, and release builds are reproducible with the same VitaSDK:
 `./build_vitalink.sh` on a release tag produces the published `vitastream_vitalink.skprx`, whose SHA-256 is
-listed on the release page (checked for `v2.3-vl2`, which gives `372507bc…`).
+listed on the release page (checked for `v2.3-vl2` only, which gives `372507bc…`).
 
 If the Vita fails to boot after you install it, hold **L** while powering on
 to skip plugins, then open VitaShell, comment out or delete the

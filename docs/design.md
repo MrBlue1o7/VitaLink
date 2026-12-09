@@ -15,7 +15,8 @@ device, `054c:1337`, with four interfaces:
 
 Before the fork, Vita Link sent controls over Wi-Fi to vitacompanion. That
 worked, but Wi-Fi command round trips had a median of about 7 ms with spikes of
-150-460 ms, which is noticeable in action games.
+150-460 ms (measured during development; raw data not included), which is noticeable in
+action games.
 
 ## Addition
 
@@ -34,8 +35,9 @@ detached, all input is released.
 On Linux, `uvcvideo` binds interfaces 0-1 and `snd-usb-audio` binds 2-3, which
 leaves interface 4 unclaimed. Vita Link claims it with libusb through a vendored
 copy of pyusb, so nothing needs to be installed system-wide on SteamOS. The
-deck user already gets access to the device through `uaccess`; the udev rule in
-`deck/70-vitalink-vitastream.rules` is only needed where that is not the case.
+deck user is expected to get access to the device through `uaccess` (unverified, see the README's
+note on wired controls and udev); the udev rule in `deck/70-vitalink-vitastream.rules` is only
+needed where that is not the case.
 
 `CONTROLS=auto` uses USB when interface 4 is present and usable, and otherwise
 falls back to Wi-Fi. The overlay shows which transport is active
