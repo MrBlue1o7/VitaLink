@@ -36,7 +36,7 @@ Every row is labelled:
 | Slim (PCH-2000) | 3.60 | desktop Linux, other distros | not tested; the app needs V4L2, SDL2, libusb and PipeWire's pulse layer | open |
 | any | any | Windows, macOS | not supported: the video and audio paths are Linux-specific | open |
 
-Regenerate the parts that can be checked without hardware with:
+Regenerate the parts that can be checked without hardware with (the two `make` lines run from `vita-plugin/`, the rest from the repository root):
 
 ```sh
 make -C tests test                     # plugin: video, audio, USB, config, installer

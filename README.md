@@ -79,7 +79,7 @@ vitacompanion and releases everything if packets stop for 250 ms. See
   (USB and Wi-Fi)
 
 **Steam Deck**
-- SteamOS 3 with its stock Python 3 (3.8 or newer), libusb-1.0 and PipeWire
+- SteamOS 3 with its stock Python 3 (3.8 or newer; CI tests 3.11), libusb-1.0 and PipeWire
 - A USB-C hub or adapter and a cable for the Vita (micro-USB on the Vita Slim)
 - The Vita on the same Wi-Fi network, only if you want the Wi-Fi control fallback
 
@@ -345,7 +345,7 @@ To build the release archive, which bundles PySDL2 and SDL2 into `vendor/`:
 deck/package.sh            # writes dist/vitalink-<version>-x86_64.tar.gz
 ```
 
-Tests, also run by CI on every push (from `deck/`; the protocol test needs the submodule):
+Four of the tests CI runs on pushes to `main` and on pull requests (the full list is in `.github/workflows/ci.yml`). Run them from `deck/`; the protocol test needs the submodule:
 
 ```sh
 python3 tests/test_controls_v04.py

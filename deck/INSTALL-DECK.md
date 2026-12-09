@@ -48,6 +48,9 @@ keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Stea
 | Select + A | Sharp / smooth scaling |
 | Select + B | Video mode: FULL / SMOOTH / 30 FPS (0.4.2) |
 | Select + D-pad Down | Vita's own screen off / on (0.4.3) |
+| Select + D-pad Up | Visual control mapper (F5 on a keyboard, 0.5) |
+| Select + D-pad Left | Deck touchscreen drives the Vita front / rear touch (F6, 0.5) |
+| Select + D-pad Right | Doctor: why isn't it working? (F7, 0.5) |
 | Hold Select + Start 1.5 s | Quit Vita Link |
 
 Settings live in `~/VitaLink/vitalink.conf` (Vita IP, smooth or sharp, profile, button map, Wi-Fi saver, log).

@@ -129,7 +129,6 @@ jobs:
           if grep -E '/(tests/|last-run\.log|package\.sh|\.audio-loopback\.state)' archive-files.txt; then echo "unexpected files in the archive"; exit 1; fi
           ./deck/package.sh
 
-
       - name: Upload downloadable Steam Deck package
         uses: actions/upload-artifact@v4
         with:
