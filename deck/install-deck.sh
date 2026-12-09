@@ -2,8 +2,8 @@
 # Installs Vita Link into ~/VitaLink for the current user. No root, no pacman, no system changes.
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-DEST="${VITALINK_DEST:-$HOME/VitaLink}"   # v0.5: VITALINK_DEST=~/VitaLink-next installs a side-by-side copy
-echo "== Vita Link installer (v0.5.0-dev)"
+DEST="${VITALINK_DEST:-$HOME/VitaLink}"   # v0.5: VITALINK_DEST=~/VitaLink-test installs a side-by-side copy
+echo "== Vita Link installer (v0.5.0)"
 command -v python3 >/dev/null || { echo "python3 not found (SteamOS ships it; is this SteamOS?)"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "python3 is too old"; exit 1; }
 if [ "$SRC" != "$DEST" ]; then
@@ -41,7 +41,7 @@ else   # side-by-side copy: its own menu entry, never the main one
 fi
 sed -e "s|@DEST@|$DEST|g" -e "s|^Name=Vita Link\$|Name=$LABEL|" "$DEST/vitalink.desktop.in" > "$DESKTOP"
 chmod +x "$DESKTOP"
-# v0.5.3: Mirror is a mode inside Vita Link (View+R1), no separate menu entry any more.
+# v0.5: Mirror (experimental, off by default) is a mode inside Vita Link, no separate menu entry any more.
 # Remove only the Mirror entry this copy created earlier (never another copy's).
 if [ "$DEST" = "$HOME/VitaLink" ]; then
   OLD_MIRROR_DESKTOP="$HOME/.local/share/applications/vitalink-mirror.desktop"
@@ -52,15 +52,19 @@ if [ -f "$OLD_MIRROR_DESKTOP" ] && grep -q "$DEST/" "$OLD_MIRROR_DESKTOP"; then
   rm -f "$OLD_MIRROR_DESKTOP"; echo "Removed the old separate Mirror menu entry ($OLD_MIRROR_DESKTOP)"
 fi
 rm -f "$DEST/vitalink-mirror.desktop.in"
-echo "Installed to $DEST and added '$LABEL' to the app menu (Mirror: View+R1 inside Vita Link)."
+echo "Installed to $DEST and added '$LABEL' to the app menu."
 echo "== Checks"
 python3 -c "import sys; sys.path.insert(0, '$DEST/vendor'); import warnings; warnings.filterwarnings('ignore'); import sdl2; v=sdl2.SDL_version(); sdl2.SDL_GetVersion(v); print('SDL', v.major, v.minor, v.patch, 'OK')"
 found=""
 for d in /sys/class/video4linux/video*; do grep -qiE "psvita|vitastream" "$d/name" 2>/dev/null && found="/dev/$(basename "$d")" && break; done
 [ -n "$found" ] && echo "Vita video: $found" || echo "Vita video: not plugged in right now (fine; plug it in before launching)"
 . "$DEST/vitalink.conf"
-if exec 3<>"/dev/tcp/$VITA_IP/1338" 2>/dev/null; then echo version >&3; read -t 3 -r reply <&3 || true; exec 3>&-; echo "Vita commands: ${reply:-no reply}";
-else echo "Vita commands: cannot reach $VITA_IP:1338 (is the Vita on and on Wi-Fi?)"; fi
+if [ -z "${VITA_IP:-}" ] || [ "$VITA_IP" = "192.168.1.100" ]; then
+  echo "Vita commands (Wi-Fi): skipped, VITA_IP in $DEST/vitalink.conf is still the placeholder (only needed for Wi-Fi controls)"
+else
+  reply=$(timeout 5 bash -c 'exec 3<>"/dev/tcp/$0/1338" && echo version >&3 && read -t 3 -r r <&3 && echo "$r"' "$VITA_IP" 2>/dev/null || true)
+  if [ -n "$reply" ]; then echo "Vita commands: $reply"; else echo "Vita commands: cannot reach $VITA_IP:1338 (is the Vita on and on Wi-Fi? only needed for Wi-Fi controls)"; fi
+fi
 echo
 python3 -c "import sys; sys.path.insert(0, '$DEST'); import vitalink_usbinput as u, usb; print('pyusb', usb.__version__, 'OK; libusb:', u.find_libusb() or 'NOT FOUND (USB controls off, Wi-Fi still works)')"
 python3 "$DEST/vitalink_usbinput.py" "$DEST/vitalink_videobench.py" probe-quiet 2>/dev/null || true

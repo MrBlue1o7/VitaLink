@@ -27,7 +27,7 @@ body:
     attributes:
       label: Plugin version
       description: The vitastream-vitalink build on the Vita (release tag or file hash if you know it).
-      placeholder: "e.g. v2.3-vl2 / vitastream_vitalink.skprx"
+      placeholder: "e.g. v2.3-vl3 / vitastream_vitalink.skprx (sha256 if you built it yourself)"
     validations:
       required: true
   - type: input
@@ -48,9 +48,21 @@ body:
     id: app
     attributes:
       label: Vita Link version
-      placeholder: "e.g. 0.4.4"
+      description: Shown on the overlay (Select + Y) and in the first line of `last-run.log`.
+      placeholder: "e.g. 0.5.0"
     validations:
-      required: false
+      required: true
+  - type: dropdown
+    id: lsfg
+    attributes:
+      label: Frame generation (run-lsfg.sh / Decky LSFG-VK)
+      description: "Off means the Steam launch option for Vita Link is empty."
+      options:
+        - "Off (normal start)"
+        - "On (started through run-lsfg.sh)"
+        - "Not sure"
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:
@@ -70,5 +82,26 @@ body:
     attributes:
       label: Overlay screenshot
       description: Attach a screenshot of the Vita Link overlay if you can. Hide or crop the Vita's IP address first.
+    validations:
+      required: false
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: |
+        Run `~/VitaLink/vitalink_app.py --doctor` (or press Select + D-pad Right in Vita Link) and paste the
+        result. IP addresses and home folders are redacted by the doctor.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: lastrun
+    attributes:
+      label: last-run.log
+      description: |
+        Paste the last 50 lines or so of `~/VitaLink/last-run.log` from the run that went wrong. Look through
+        it first and remove any IP address or name you do not want public. For frame generation problems,
+        set `LSFG_DEBUG=1` in `vitalink.conf` and run once more first.
+      render: text
     validations:
       required: false

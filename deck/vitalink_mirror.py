@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vendor"))
 sys.path.insert(0, HERE)
 
-VERSION = "0.5.0-dev"
+VERSION = "0.5.0"
 VID, PID = 0x054C, 0x1337
 IF_CLASS, IF_SUBCLASS, IF_PROTOCOL = 0xFF, ord("V"), ord("L")
 INTERFACE = 4           # the vendor input interface, shared with Vita Link's control packets

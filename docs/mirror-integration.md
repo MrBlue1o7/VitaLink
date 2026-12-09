@@ -1,12 +1,14 @@
 # Mirror inside Vita Link: design (for review, not implemented)
 
-Status: 2026-12-03, phase 1 built for Game Mode (Avrey chose Game Mode first and approved View+R1):
+> **Experimental, not in the v0.5.0 release.** Mirror is hidden by default (`EXPERIMENTAL_MIRROR=1` enables it) and has not been validated on real hardware. See [mirror-setup.md](mirror-setup.md).
+
+Status: 2026-12-03, phase 1 built for Game Mode (MrBlue1o7 chose Game Mode first and approved View+R1):
 `deck/vitalink_mirror_mode.py` (worker as systemd user unit `vitalink-mirror`), the mode switch in
 `vitalink_app.py`, PipeWire (gamescope) capture in `vitalink_mirror.py`. Still drawn by the plugin
 (no VPK yet). The single `VitaUsb` owner from section 3 was not needed: the app releases everything
 before the worker claims interface 4, and reclaims it only after the worker has stopped.
 
-Avrey's ask: Mirror should be **an option inside the Vita Link Deck app**, not a separate
+Maintainer's ask: Mirror should be **an option inside the Vita Link Deck app**, not a separate
 program with its own menu entry, and probably needs **a Vita-side app (VPK)** for the
 reverse direction, the way the Deck has an app for the normal direction.
 
@@ -21,7 +23,7 @@ Two halves, written for 0.5 and tested only on a workstation (no hardware run ye
 
 Important facts for the plan:
 
-- The plugin installed on Avrey's Vita today (`47e6eaf`, default build) does **not** include
+- The plugin installed on the maintainer's Vita today (`47e6eaf`, default build) does **not** include
   Mirror. Trying Mirror needs a `VITALINK_MIRROR=1` build.
 - The kernel plugin writes into **whatever framebuffer the foreground app owns** (LiveArea, a
   game). That app keeps drawing its own frames every vsync, so the two fight: flicker,
@@ -73,7 +75,7 @@ Mirror on a different transport from the rest of Vita Link; not recommended as t
 ### Entry and hotkey
 - **Overlay/menu entry**: a "Mode" row in the app: `VITA -> DECK` (today) / `DECK -> VITA (Mirror)`.
 - **Hotkey**: View + R1 toggles Mirror (View + D-pad and View + face buttons are taken;
-  R1 is free today; **Avrey approved View/Select+R1 on 2026-12-03**; it would be added to `SELECT_COMBO_SHADOWED` so the mapper warns about it). F9 on a keyboard.
+  R1 is free today; **MrBlue1o7 approved View/Select+R1 on 2026-12-03**; it would be added to `SELECT_COMBO_SHADOWED` so the mapper warns about it). F9 on a keyboard.
 - **Command line / conf**: `--mode mirror`, `START_MODE=normal|mirror` in vitalink.conf.
 - The separate `vitalink-mirror.desktop` entry goes away (install-deck.sh stops creating it,
   and removes the old one only from the side-by-side copy it owns).
@@ -95,7 +97,7 @@ debugging only.
 ### The Game Mode problem (the biggest design point)
 In Steam Game Mode only one "game" is in front. If Vita Link is the game, the Deck screen that
 Mirror captures is Vita Link itself. Mirror must therefore keep running **after Vita Link's
-window goes away** while Avrey launches the real game from Steam:
+window goes away** while MrBlue1o7 launches the real game from Steam:
 
 - Choosing Mirror starts a **headless mirror worker** (same code, no window) as a detached user
   process, then the app's window closes back to Steam with a toast "Mirror running: launch a
@@ -148,7 +150,7 @@ window goes away** while Avrey launches the real game from Steam:
 3. **VPK v2**: touch + motion back to the Deck (uinput touch/IMU or Steam Input), JPEG frames.
 4. **Audio** Deck -> Vita.
 
-## 7. Questions for Avrey
+## 7. Open questions
 1. Game Mode or Desktop Mode first for Mirror? (Game Mode needs the detached worker.)
 2. Is View + R1 OK for the Mirror hotkey?
 3. Should phase 0 (hardware check with a Mirror plugin build) happen before any new code? Recommended.

@@ -25,3 +25,12 @@ The Steam Deck release archive (`vitalink-*-x86_64.tar.gz`), built by
 
 Those extra license files appear under `vendor/` inside the tarball. They
 are not in the source tree's `deck/vendor/`.
+
+Projects Vita Link works with (not bundled)
+-------------------------------------------
+- vitacompanion (https://github.com/devnoname120/vitacompanion, devnoname120): the Vita side that injects
+  controller input and answers Wi-Fi commands. You install it separately.
+- vitastream (https://github.com/devnoname120/vitastream, devnoname120), based on vita-udcd-uvc by Xerpi
+  (https://github.com/xerpi/vita-udcd-uvc): the origin of the Vita plugin fork.
+- Decky LSFG-VK / lsfg-vk and Lossless Scaling: used only when you start Vita Link through `run-lsfg.sh`;
+  you install them separately.

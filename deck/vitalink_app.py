@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.5.0-dev - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.5.0 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -29,7 +29,7 @@ from vitalink_mirror_mode import MirrorWorker
 import vitalink_usbinput as usbin
 import vitalink_mapping as vmap
 
-VERSION = "0.5.0-dev"
+VERSION = "0.5.0"
 CONTROL_TICK_S = 0.004   # frame-generation mode: control/input tick (about 250 Hz), independent of presents
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
@@ -764,7 +764,7 @@ def mouse_to_stick(dx, dy, gain):
 # mean "full down" - BUT only when SDL really reads the Deck through HIDAPI (/dev/hidraw*).
 # v0.5.1b: in Game Mode Steam gives games a *virtual* pad (evdev, /dev/input/event*) that SDL renames
 # "Steam Deck Controller" 28de:1205 from Steam's SteamVirtualGamepadInfo; there -32768 is a real full
-# UP. 0.5.1 unwrapped that too, so full up was sent as full down (Avrey: "up looks held").
+# UP. 0.5.1 unwrapped that too, so full up was sent as full down (maintainer: "up looks held").
 STEAM_DECK_PADS = {(0x28DE, 0x1205)}   # Valve, Steam Deck built-in controller (HIDAPI driver)
 
 def deck_y_unwrap(value):
@@ -1399,10 +1399,12 @@ class App:
                  "PAD %s  SCALE %s" % ("YES" if self.pad else "NONE", "SMOOTH" if self.smooth else "NEAREST"),
                  "SELECT+Y OVERLAY  SELECT+X PS  SELECT+A SCALE",
                  "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
-                 "MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)",
                  self.screen.hud(),
                  self.input_line[:64] or "SENT --",
                  "HOLD SELECT+START = EXIT   (PC: F1 F2 F3 F4 F11 ESC)"]
+        if getattr(self.a, "experimental_mirror", False):
+            lines.insert(lines.index("SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)") + 1,
+                         "MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)")
         au = getattr(self, "audio", None)
         if au: lines.append({"on": "AUDIO ON  %d MS" % au.latency, "waiting": "AUDIO WAITING FOR VITA USB AUDIO",
                              "off": "AUDIO OFF", "error": "AUDIO ERROR - SEE LOG", "starting": "AUDIO STARTING",
@@ -1455,7 +1457,9 @@ class App:
 
     def toggle_mirror(self, now):
         """View/Select + R1, F9: Mirror on (worker starts, window closes back to Steam) or off."""
-        if self.mirror_on: self.stop_mirror(now)
+        if self.mirror_on: self.stop_mirror(now)       # a worker left running by an earlier run can always be stopped
+        elif not getattr(self.a, "experimental_mirror", False):
+            self.toast, self.toast_until = "MIRROR ISN'T IN THIS RELEASE", now + 3
         else: self.start_mirror(now)
 
     MIRROR_WAIT_S = 10.0     # worker start: capture (up to 5 s for the first frame) + USB
@@ -1472,7 +1476,7 @@ class App:
         if bcd is None:
             return None              # cannot tell (no libusb / no Vita): let the worker report
         if bcd < 0x0102:
-            return "VITA PLUGIN 0x%04X IS NOT THE MIRROR BUILD - RESTART THE VITA" % bcd
+            return "VITA PLUGIN 0x%04X HAS NO MIRROR MODE - NEEDS THE EXPERIMENTAL PLUGIN BUILD" % bcd
         return None
 
     def start_mirror(self, now):
@@ -1682,7 +1686,8 @@ class App:
                 sdl2.SDL_PushEvent(ctypes.byref(te))
             while sdl2.SDL_PollEvent(ctypes.byref(ev)):
                 self.handle_event(ev, now)
-            if not self.mirror_on and getattr(self.a, "start_mode", "normal") == "mirror" and not getattr(self, "start_mode_done", False):
+            if (not self.mirror_on and getattr(self.a, "experimental_mirror", False)
+                    and getattr(self.a, "start_mode", "normal") == "mirror" and not getattr(self, "start_mode_done", False)):
                 self.start_mode_done = True        # START_MODE=mirror / --mode mirror: straight into Mirror
                 self.start_mirror(now)
             self.start_mode_done = True
@@ -1843,6 +1848,8 @@ def main():
     a.wifi_saver = a.wifi_saver or yes("WIFI_SAVER")
     a.log = a.log or yes("VITALINK_LOG")
     a.trace_input = a.trace_input or yes("TRACE_INPUT") or os.environ.get("VITALINK_TRACE_INPUT", "") in ("1", "yes", "on")
+    # v0.5.0: Mirror is experimental and hidden unless EXPERIMENTAL_MIRROR=1 (conf) or VITALINK_EXPERIMENTAL_MIRROR=1.
+    a.experimental_mirror = yes("EXPERIMENTAL_MIRROR") or os.environ.get("VITALINK_EXPERIMENTAL_MIRROR", "") in ("1", "yes", "on", "true")
     a.start_mode = (a.mode or a.conf.get("START_MODE", "normal")).strip().lower()
     if a.start_mode not in ("normal", "mirror"): a.start_mode = "normal"
     a.mirror_stay = bool(a.mirror_stay) or a.conf.get("MIRROR_STAY", "").strip().lower() in ("1", "yes", "on", "true")
@@ -1901,7 +1908,7 @@ def main():
         for name in PAD_NAMES:
             if name in mapping:
                 print("  %-10s -> %s" % (name, " + ".join(t[1] if t[0] == "btn" else "%s %d,%d" % (t[1][6:], t[2][0], t[2][1]) for t in mapping[name]) or "none"))
-        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, Select+Up mapper, Select+Left touchscreen front/rear, Select+R1 Mirror, hold Select+Start exit")
+        print("  BACK       -> select (tap) / Select+Y overlay, Select+X PS, Select+A scaling, Select+B video mode, Select+Down Vita screen, Select+Up mapper, Select+Left touchscreen front/rear, hold Select+Start exit")
         for p in problems: print("problem:", p)
         print("sticks: %d Hz, step %d, deadzone %.2f%s" % (a.stick_hz, a.stick_step, a.deadzone, "  (Wi-Fi saver)" if a.wifi_saver else ""))
         return 1 if problems else 0

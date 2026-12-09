@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Vita plugin problems (kernel plugin, firmware, taiHEN)
+    url: https://github.com/MrBlue1o7/vitastream-vitalink/issues
+    about: Problems that happen on the Vita itself (boot, plugin load, USB device not showing up) belong in the plugin repository.
+  - name: Read first - README, Known issues and the doctor
+    url: https://github.com/MrBlue1o7/VitaLink#known-issues
+    about: Check the Known issues list and run the doctor (Select + D-pad Right) before opening an issue.

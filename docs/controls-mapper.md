@@ -1,7 +1,7 @@
 # Vita Link controls: audit and design for a visual Vita mapper (v0.5)
 
 Status: design written 2026-12-02 (America/New_York), then built on branch `feature/visual-mapper`
-(Avrey approved building without a separate review). **Verified** = read in the code or tested by
+(MrBlue1o7 approved building without a separate review). **Verified** = read in the code or tested by
 the automated/headless tests. **Proposed** = not built yet. **Hypothesis** = not proven.
 Line numbers in the audit refer to VitaLink `main` at `9ea262c` (app v0.4.4) and
 vitastream-vitalink at `b5e4586` (plugin v2.3-vl2), unless marked otherwise.
