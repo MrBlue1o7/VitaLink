@@ -58,13 +58,13 @@ CONTROLS=auto
 VITA_SCREEN=auto
 
 # ---- v0.5 controls: visual mapper, touchscreen, mouse, stick feel
-# In the app, View(Select) + D-pad Up (F5 on a keyboard) opens the visual mapper: a picture of the Vita,
+# In the app, Select + D-pad Up (F5 on a keyboard) opens the visual mapper: a picture of the Vita,
 # front and rear. Pick a Vita input, press the Deck control that should drive it, Menu saves.
 # Saved mappings live in mappings/<name>.json and the last one saved is used (it replaces PROFILE/MAP_*).
 # MAPPING=off goes back to PROFILE/MAP_* without deleting anything; MAPPING=<name> picks a saved one.
 #MAPPING=off
 # What the Deck touchscreen drives: front (default) or rear (the Vita's rear touchpad).
-# View + D-pad Left (F6) switches it while playing.
+# Select + D-pad Left (F6) switches it while playing.
 TOUCHSCREEN=front
 # Mouse / trackpad cursor: touch (default: left click = front touch, right click = rear touch)
 # or right-stick (moving the mouse tilts the Vita's right stick; clicks still touch).
@@ -79,7 +79,7 @@ MOUSE=touch
 #STICK_RANGE_CAP=2-253
 #STICK_OUTER=1.0
 # 1 = write every change of what is sent to the Vita (raw Deck sticks, sent sticks, buttons, touch) to
-# vitalink-input-trace.log, for "this input does not work in game X" reports. The overlay (View+Y) always
+# vitalink-input-trace.log, for "this input does not work in game X" reports. The overlay (Select+Y) always
 # shows the last state sent on its SENT line.
 #TRACE_INPUT=0
 
@@ -87,8 +87,8 @@ MOUSE=touch
 # NOT part of the v0.5.0 release: it needs a separate plugin build (VITALINK_MIRROR=1, bcdDevice 0x0102)
 # that has not been validated on hardware. Off unless EXPERIMENTAL_MIRROR=1; with it off, Select+R1 (F9)
 # only shows "Mirror isn't in this release" and START_MODE=mirror is ignored. See docs/mirror-setup.md.
-# With it on: View/Select + R1 (or F9) starts a background worker (systemd user unit "vitalink-mirror")
-# that takes over the Vita's USB; stop it from Vita Link with View + R1, or hold SELECT + START on the Vita.
+# With it on: Select + R1 (or F9) starts a background worker (systemd user unit "vitalink-mirror")
+# that takes over the Vita's USB; stop it from Vita Link with Select + R1, or hold SELECT + START on the Vita.
 # MIRROR_SOURCE: pipewire (Game Mode screen, default), kmsgrab / x11grab (Desktop Mode), test (test pattern).
 #EXPERIMENTAL_MIRROR=0
 #START_MODE=normal

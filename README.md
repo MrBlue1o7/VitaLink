@@ -381,10 +381,12 @@ This is an early release. Please report what you see (the bug template asks for 
 
 Mirror (the Deck's screen on the Vita, with the Vita's buttons driving the Deck) is **experimental and
 hidden**. The code is still in the repository but off unless you set `EXPERIMENTAL_MIRROR=1` in
-`vitalink.conf`; with it off, Select + R1 only shows "Mirror isn't in this release". It needs a separate
+`vitalink.conf`; with it off, Select + R1 only shows "Mirror isn't in this release". Mirror needs a separate
 plugin build (`VITALINK_MIRROR=1`, `bcdDevice 0x0102`) that is not published, and it has **not been
 validated on a real Vita**: the plugin would write into the display framebuffer. Do not use it on a Vita
-you cannot recover with VitaShell. Notes for developers are in [docs/mirror-setup.md](docs/mirror-setup.md)
+you cannot recover with VitaShell. The flag only gates the in-app hotkey: the standalone script
+`vitalink_mirror.py` is in the archive and bypasses it, so running it directly starts the same
+unvalidated path. Notes for developers are in [docs/mirror-setup.md](docs/mirror-setup.md)
 and [docs/mirror.md](docs/mirror.md).
 
 ## Troubleshooting: the doctor
