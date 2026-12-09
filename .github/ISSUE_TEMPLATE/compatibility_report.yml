@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing. Rows are added to [docs/compatibility.md](../blob/main/docs/compatibility.md)
+        Thanks for testing. Rows are added to [docs/compatibility.md](https://github.com/MrBlue1o7/VitaLink/blob/main/docs/compatibility.md)
         only when the setup is described fully: a result nobody can reproduce stays "open".
         Run `vitalink_app.py --doctor` first; it redacts IP addresses and home folders already.
   - type: input
@@ -20,7 +20,7 @@ body:
     id: plugin
     attributes:
       label: Plugin release and SHA-256
-      placeholder: vitastream-vitalink v2.3-vl2, 372507bc...
+      placeholder: vitastream-vitalink v2.3-vl3, <sha256 from the release page>
     validations:
       required: true
   - type: input

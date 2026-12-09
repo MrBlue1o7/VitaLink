@@ -17,7 +17,7 @@
 #                        experimental_present_mode = "fifo" (vsync). The plugin's mailbox mode removes vsync,
 #                        so Vita Link ran 150+ passes a second and frame generation fed on duplicates.
 #                        The plugin's own config (~/.config/lsfg-vk) is only READ, never changed. 0 = use it as is
-#   LSFG_MULTIPLIER=     optional whole number (2, 3, 4) to override the plugin's multiplier in the private copy
+#   LSFG_MULTIPLIER=     optional whole number (2-9) to override the plugin's multiplier in the private copy
 #                        (empty = whatever the plugin says; 2 with LSFG_FPS=30 gives 60 on the Deck screen)
 #   LSFG_PACED=1         1 = Vita Link presents only on a new Vita frame or when the screen changed (overlay, text),
 #                        with its control tick running on its own (about 250 a second). 0 = present every pass
