@@ -21,3 +21,13 @@ Steam hero shape. `social-preview.png` trims a thin strip of empty black from th
 2. **Icon:** right-click Vita Link, choose **Properties**, click the icon square next to the name, and pick `icon.png`.
 3. **Hero:** right-click Vita Link, choose **Manage**, then **Set custom artwork**, and pick `hero.png`.
    In some Steam versions this is under **Manage**, **Set custom background**.
+
+## PS Vita LiveArea art (`assets/vita/`, for a future Vita-side VPK)
+
+| File | Size | Use |
+| --- | --- | --- |
+| `assets/vita/icon0.png` | 128x128 | LiveArea icon, made from the icon art. |
+| `assets/vita/bg0.png` | 840x500 | LiveArea background, made from the hero art, scaled to fit the width with black added above and below. |
+| `assets/vita/startup.png` | 280x158 | Startup image, made from the hero art. |
+
+All three are 8-bit indexed palette PNGs (PNG color type 3), which the Vita requires. Nothing is stretched.
