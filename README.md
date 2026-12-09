@@ -15,7 +15,6 @@ the Vita over the same cable. It is made of two parts:
 ![Vita Link status overlay over live Vita video](docs/images/overlay-pocket-mortys.png)
 
 *Vita Link with the status overlay open (IP address redacted).*
-The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocket-mortys.png); replace that file (or change the path here) to update it. Hide any IP address first.
 
 ## Features
 
