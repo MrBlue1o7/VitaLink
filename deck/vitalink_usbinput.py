@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vita Link wired input sender (prototype, P1).
+"""Vita Link wired input sender (prototype).
 
 Sends 64-byte "VL" v1 state packets to the vitastream-vitalink plugin's vendor
 interface (class 0xFF, subclass 'V', protocol 'L') over the same USB cable that
