@@ -41,7 +41,9 @@ Mirror mode (the Deck's screen on the Vita) is **not part of this release**; see
 ## Quick start
 
 Early release, tested on one setup so far (see [Compatibility](#compatibility)). You need a Vita with
-HENkaku/Ensō and taiHEN, and a Steam Deck.
+HENkaku/Ensō and taiHEN, a Steam Deck, and a USB-C hub or adapter with a data cable for the Vita
+(see [Requirements](#requirements)). On the Deck, **Desktop Mode** is where you type commands: hold the
+power button and choose **Switch to Desktop**.
 
 1. **Vita:** install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11).
 2. **Vita plugin:** download `vitastream_vitalink.skprx` from
@@ -49,9 +51,10 @@ HENkaku/Ensō and taiHEN, and a Steam Deck.
    and copy it to `ur0:tai/` with VitaShell (Select for USB mode). Under `*KERNEL` in `ur0:tai/config.txt`
    add `ur0:tai/vitastream_vitalink.skprx`, comment out any `vitastream.skprx` or `udcd_uvc.skprx` line,
    and reboot the Vita. Hold **L** at power-on to skip plugins if it ever misbehaves.
-3. **Deck, in Desktop Mode:** download `vitalink-0.5.0-x86_64.tar.gz` (and `SHA256SUMS`) from the
-   [releases](https://github.com/MrBlue1o7/VitaLink/releases), check it with `sha256sum -c SHA256SUMS`,
-   then run `tar xzf vitalink-0.5.0-x86_64.tar.gz` and `./VitaLink-0.5.0/install-deck.sh`.
+3. **Deck, in Desktop Mode:** download `vitalink-<version>-x86_64.tar.gz` (and `SHA256SUMS`) from the
+   [releases](https://github.com/MrBlue1o7/VitaLink/releases) (choose the newest release). Check it with
+   `sha256sum -c SHA256SUMS`, then run `tar xzf vitalink-<version>-x86_64.tar.gz` and
+   `./VitaLink-<version>/install-deck.sh`, replacing `<version>` with the version you downloaded.
 4. **Steam:** *Games > Add a Non-Steam Game to My Library*, tick **Vita Link**, plug the Vita in
    (USB-C hub or adapter, data cable), launch it from Steam and pick the **Gamepad with Mouse Trackpad**
    template. The overlay (Select + Y) should say `USB OK`; if it says `NET OK`, see the udev note below.
@@ -120,7 +123,8 @@ If the Vita ever fails to boot after a plugin change, hold **L** while powering 
 
 1. Download the release archive, `vitalink-<version>-x86_64.tar.gz`, from the
    [releases](https://github.com/MrBlue1o7/VitaLink/releases).
-2. In Desktop Mode, open Konsole where you saved it and run it, with the version you downloaded:
+2. In Desktop Mode, open **Konsole** (the terminal app, in the application launcher) in the folder where
+   you saved the archive, and run, with the version you downloaded:
    ```sh
    tar xzf vitalink-<version>-x86_64.tar.gz
    ./VitaLink-<version>/install-deck.sh
@@ -462,8 +466,9 @@ Type the `sudo` password yourself when prompted.
 
 ## Version history
 
-See [CHANGELOG.md](CHANGELOG.md). Each version is tagged (`v0.1` to `v0.5.0`)
-with its Deck archive attached to the release.
+See [CHANGELOG.md](CHANGELOG.md). Each released version is tagged (`v0.1` onwards)
+with its Deck archive attached to the release. The list of published releases is on the
+[releases page](https://github.com/MrBlue1o7/VitaLink/releases).
 
 ## Credits
 

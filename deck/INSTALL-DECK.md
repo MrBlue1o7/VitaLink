@@ -12,7 +12,8 @@ adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.
 
 ## Install
 1. Copy the archive to the Deck (download it in Desktop Mode, or send it with Warpinator, scp, a USB stick...).
-2. In Desktop Mode, open **Konsole** in the folder with the archive and run:
+2. In Desktop Mode, open **Konsole** (the terminal app, in the application launcher) in the folder with the
+   archive and run:
    ```
    tar xzf vitalink-<version>-x86_64.tar.gz
    ./VitaLink-<version>/install-deck.sh
