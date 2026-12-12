@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vita Link wired input sender (prototype, P1).
+"""Vita Link wired input sender (prototype).
 
 Sends 64-byte "VL" v1 state packets to the vitastream-vitalink plugin's vendor
 interface (class 0xFF, subclass 'V', protocol 'L') over the same USB cable that
@@ -11,8 +11,7 @@ Rules the sender follows (the Vita relies on them):
     (the Vita releases everything after 250 ms of silence);
   * send a NEUTRAL packet on exit, and never leave buttons held on purpose.
 
-Needs pyusb (pure Python, BSD) and libusb-1.0 (already on SteamOS). Not installed
-anywhere yet: P1 only builds and tests this on the build box.
+Needs pyusb (pure Python, BSD) and libusb-1.0 (already on SteamOS).
 MIT licensed, like the rest of the Vita Link app.
 """
 import argparse

@@ -4,7 +4,8 @@
 
 ### 0.5.0 (2026-12-09)
 
-Works best with the **vitastream-vitalink v2.3-vl3** plugin (the audio-start fix below is in the plugin).
+Use the released **vitastream-vitalink v2.3-vl2** plugin. A later plugin build, v2.3-vl3, adds an
+audio-start fix (see audio fixes below) but is not released yet.
 Tested on one setup so far: PS Vita Slim (PCH-2000), firmware 3.60, Deck LCD, SteamOS 3.9.5, USB-C hub.
 
 **New**
@@ -118,6 +119,10 @@ Tested on one setup so far: PS Vita Slim (PCH-2000), firmware 3.60, Deck LCD, St
   editor and verifier for `ur0:tai/config.txt`, with a backup checksum. Design and remaining on-device
   work: `docs/vita-installer.md`.
 - CI: host tests for video, audio, USB, config, the input core, the protocol vectors and the installer.
+
+### v2.3-vl3 (release pending; commit 551b28c on the `vitalink` branch)
+- Audio start now runs in the plugin's own thread and retries with a bounded backoff, instead of failing once
+  with `0x80027101` after a quick replug (see Vita Link 0.5.0, audio fixes; not yet confirmed on a clean install).
 
 ### v2.3-vl2
 - Backlight on/off request in packet byte 19; `bcdDevice 0x0101`.

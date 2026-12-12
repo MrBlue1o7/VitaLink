@@ -10,3 +10,4 @@ deck/.active-mapping
 .mirror-worker.pid
 .mirror-status
 .lsfg-vk.private.toml
+.audio-loopback.state

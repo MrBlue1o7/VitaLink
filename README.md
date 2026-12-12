@@ -15,7 +15,6 @@ the Vita over the same cable. It is made of two parts:
 ![Vita Link status overlay over live Vita video](docs/images/overlay-pocket-mortys.png)
 
 *Vita Link with the status overlay open (IP address redacted).*
-The image is [`docs/images/overlay-pocket-mortys.png`](docs/images/overlay-pocket-mortys.png); replace that file (or change the path here) to update it. Hide any IP address first.
 
 ## Features
 
@@ -42,17 +41,20 @@ Mirror mode (the Deck's screen on the Vita) is **not part of this release**; see
 ## Quick start
 
 Early release, tested on one setup so far (see [Compatibility](#compatibility)). You need a Vita with
-HENkaku/Ensō and taiHEN, and a Steam Deck.
+HENkaku/Ensō and taiHEN, a Steam Deck, and a USB-C hub or adapter with a data cable for the Vita
+(see [Requirements](#requirements)). On the Deck, **Desktop Mode** is where you type commands: hold the
+power button and choose **Switch to Desktop**.
 
 1. **Vita:** install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11).
 2. **Vita plugin:** download `vitastream_vitalink.skprx` from
-   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
    and copy it to `ur0:tai/` with VitaShell (Select for USB mode). Under `*KERNEL` in `ur0:tai/config.txt`
    add `ur0:tai/vitastream_vitalink.skprx`, comment out any `vitastream.skprx` or `udcd_uvc.skprx` line,
    and reboot the Vita. Hold **L** at power-on to skip plugins if it ever misbehaves.
-3. **Deck, in Desktop Mode:** download `vitalink-0.5.0-x86_64.tar.gz` (and `SHA256SUMS`) from the
-   [releases](https://github.com/MrBlue1o7/VitaLink/releases), check it with `sha256sum -c SHA256SUMS`,
-   then run `tar xzf vitalink-0.5.0-x86_64.tar.gz` and `./VitaLink-0.5.0/install-deck.sh`.
+3. **Deck, in Desktop Mode:** download `vitalink-<version>-x86_64.tar.gz` (and `SHA256SUMS`) from the
+   [releases](https://github.com/MrBlue1o7/VitaLink/releases) (choose the newest release). Check it with
+   `sha256sum -c SHA256SUMS`, then run `tar xzf vitalink-<version>-x86_64.tar.gz` and
+   `./VitaLink-<version>/install-deck.sh`, replacing `<version>` with the version you downloaded.
 4. **Steam:** *Games > Add a Non-Steam Game to My Library*, tick **Vita Link**, plug the Vita in
    (USB-C hub or adapter, data cable), launch it from Steam and pick the **Gamepad with Mouse Trackpad**
    template. The overlay (Select + Y) should say `USB OK`; if it says `NET OK`, see the udev note below.
@@ -80,7 +82,7 @@ vitacompanion and releases everything if packets stop for 250 ms. See
   (USB and Wi-Fi)
 
 **Steam Deck**
-- SteamOS 3 with its stock Python 3 (3.8 or newer), libusb-1.0 and PipeWire
+- SteamOS 3 with its stock Python 3 (3.8 or newer; CI tests 3.11), libusb-1.0 and PipeWire
 - A USB-C hub or adapter and a cable for the Vita (micro-USB on the Vita Slim)
 - The Vita on the same Wi-Fi network, only if you want the Wi-Fi control fallback
 
@@ -105,7 +107,7 @@ it is not the same thing as the plugin's static firmware coverage.
 1. Install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11) if you have not already
    (its release has `vitacompanion.suprx` and `vitacompanion_kernel.skprx`; follow that project's README).
 2. Download `vitastream_vitalink.skprx` from
-   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
    (check it against that release's `SHA256SUMS`).
 3. Copy it to `ur0:tai/` with [VitaShell](https://github.com/TheOfficialFloW/VitaShell):
    - **USB:** in VitaShell press Select to start USB mode, then copy the file from your computer into `ur0:tai/`.
@@ -121,7 +123,8 @@ If the Vita ever fails to boot after a plugin change, hold **L** while powering 
 
 1. Download the release archive, `vitalink-<version>-x86_64.tar.gz`, from the
    [releases](https://github.com/MrBlue1o7/VitaLink/releases).
-2. In Desktop Mode, open Konsole where you saved it and run it, with the version you downloaded:
+2. In Desktop Mode, open **Konsole** (the terminal app, in the application launcher) in the folder where
+   you saved the archive, and run, with the version you downloaded:
    ```sh
    tar xzf vitalink-<version>-x86_64.tar.gz
    ./VitaLink-<version>/install-deck.sh
@@ -224,7 +227,7 @@ on a Mac host, where 960x544 capture reached 52-57 FPS depending on the port).
 FULL needs slightly more than that, so it cannot hold a steady 60 FPS; 896x504, SMOOTH
 and 30 FPS fit within it. On the Deck, one overlay reading in FULL mode showed
 51 FPS (the screenshot above, Vita Link 0.1). One run of the bench on a Steam Deck
-(2026-12-04, 8 s per mode, one game on screen) delivered **49.2 FPS in FULL, 60.1 FPS in SMOOTH and
+(2026-12-04, 8 s per mode, one game on screen; one run, raw output not included) delivered **49.2 FPS in FULL, 60.1 FPS in SMOOTH and
 30.0 FPS in 30 FPS mode**, with frame gaps of 20.3, 16.7 and 33.4 ms. The *distinct* (changed)
 frames in that run were only 25-30 a second in every mode: the game on the Vita was drawing about
 30 new pictures a second, so most of the 49 or 60 delivered frames were repeats. What counts is the
@@ -239,7 +242,7 @@ calculated / measured on one setup / reproduced, and a template for contributing
 
 | Measurement | Result | How to measure |
 |---|---|---|
-| Wi-Fi controls, command round trip | median about 7 ms, spikes of 150-460 ms | vitacompanion acknowledgement time, shown as ACK in the overlay (measured during development on home Wi-Fi) |
+| Wi-Fi controls, command round trip | median about 7 ms, spikes of 150-460 ms | vitacompanion acknowledgement time, shown as ACK in the overlay (measured during development on home Wi-Fi; raw data not included) |
 | USB controls, Deck to Vita | not yet measured | with `VITA_SCREEN=on`, film the Deck's buttons and the Vita's own screen together with a 240 FPS camera and count frames from press to reaction; repeat with `CONTROLS=wifi` to compare |
 | Video, Vita to Deck screen | not yet measured | film a running timer on the Vita screen next to its picture on the Deck (with `VITA_SCREEN=on`) and compare |
 | Deck battery drain | not yet measured | on battery, log `cat /sys/class/power_supply/BAT1/power_now` (µW) every 10 s for 30 minutes with Vita Link running, and again idle, then compare |
@@ -327,7 +330,7 @@ make -C tests test-vitalink                  # host unit tests for the input pat
 
 Release builds are reproducible: building tag `v2.3-vl2` with `build_vitalink.sh`
 produces the same `vitastream_vitalink.skprx` as the release
-(SHA-256 `372507bc…`).
+(SHA-256 `372507bc…`). This was checked for v2.3-vl2 only, not yet for v2.3-vl3.
 
 ### Deck app
 
@@ -346,7 +349,7 @@ To build the release archive, which bundles PySDL2 and SDL2 into `vendor/`:
 deck/package.sh            # writes dist/vitalink-<version>-x86_64.tar.gz
 ```
 
-Tests, also run by CI on every push (from `deck/`; the protocol test needs the submodule):
+Four of the tests CI runs on pushes to `main` and on pull requests (the full list is in `.github/workflows/ci.yml`). Run them from `deck/`; the protocol test needs the submodule:
 
 ```sh
 python3 tests/test_controls_v04.py
@@ -369,7 +372,7 @@ This is an early release. Please report what you see (the bug template asks for 
   first 3 seconds (`AUDIO_SETTLE_S`); not yet confirmed on a clean release install. Restarting Vita Link
   clears it.
 - **Audio sometimes fails to start after quick replugs.** The Deck then plays static or nothing while the
-  Vita keeps using its own speakers. The plugin v2.3-vl3 starts audio in its own thread with retries, which
+  Vita keeps using its own speakers. A later plugin build (v2.3-vl3, not released yet) starts audio in its own thread with retries, which
   should fix it; unconfirmed. Workaround: plug the Vita in, wait about 5 seconds, then open Vita Link.
 - **Select+Y (overlay) can freeze the picture when frame generation is on.** Seen once with `run-lsfg.sh`;
   not reproduced or explained. Start with `LSFG_DEBUG=1` and send `last-run.log` if it happens.
@@ -382,10 +385,12 @@ This is an early release. Please report what you see (the bug template asks for 
 
 Mirror (the Deck's screen on the Vita, with the Vita's buttons driving the Deck) is **experimental and
 hidden**. The code is still in the repository but off unless you set `EXPERIMENTAL_MIRROR=1` in
-`vitalink.conf`; with it off, Select + R1 only shows "Mirror isn't in this release". It needs a separate
+`vitalink.conf`; with it off, Select + R1 only shows "Mirror isn't in this release". Mirror needs a separate
 plugin build (`VITALINK_MIRROR=1`, `bcdDevice 0x0102`) that is not published, and it has **not been
 validated on a real Vita**: the plugin would write into the display framebuffer. Do not use it on a Vita
-you cannot recover with VitaShell. Notes for developers are in [docs/mirror-setup.md](docs/mirror-setup.md)
+you cannot recover with VitaShell. The flag only gates the in-app hotkey: the standalone script
+`vitalink_mirror.py` is in the archive and bypasses it, so running it directly starts the same
+unvalidated path. Notes for developers are in [docs/mirror-setup.md](docs/mirror-setup.md)
 and [docs/mirror.md](docs/mirror.md).
 
 ## Troubleshooting: the doctor
@@ -434,7 +439,7 @@ screen for capture and switches the backlight.
 
 The plugin is GPL-3.0, the source is public, and release builds are reproducible with the same VitaSDK:
 `./build_vitalink.sh` on a release tag produces the published `vitastream_vitalink.skprx`, whose SHA-256 is
-listed on the release page (checked for `v2.3-vl2`, which gives `372507bc…`).
+listed on the release page (checked for `v2.3-vl2` only, which gives `372507bc…`).
 
 If the Vita fails to boot after you install it, hold **L** while powering on
 to skip plugins, then open VitaShell, comment out or delete the
@@ -461,8 +466,9 @@ Type the `sudo` password yourself when prompted.
 
 ## Version history
 
-See [CHANGELOG.md](CHANGELOG.md). Each version is tagged (`v0.1` to `v0.5.0`)
-with its Deck archive attached to the release.
+See [CHANGELOG.md](CHANGELOG.md). Each released version is tagged (`v0.1` onwards)
+with its Deck archive attached to the release. The list of published releases is on the
+[releases page](https://github.com/MrBlue1o7/VitaLink/releases).
 
 ## Credits
 

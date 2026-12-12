@@ -27,7 +27,7 @@ body:
     attributes:
       label: Plugin version
       description: The vitastream-vitalink build on the Vita (release tag or file hash if you know it).
-      placeholder: "e.g. v2.3-vl3 / vitastream_vitalink.skprx (sha256 if you built it yourself)"
+      placeholder: "e.g. v2.3-vl2 / vitastream_vitalink.skprx (sha256 if you built it yourself)"
     validations:
       required: true
   - type: input

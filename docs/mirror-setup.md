@@ -11,11 +11,11 @@ VitaShell.
 
 In the Deck app the feature is off unless `EXPERIMENTAL_MIRROR=1` is set in `~/VitaLink/vitalink.conf`.
 With it off, Select + R1 (F9) shows "Mirror isn't in this release", the overlay has no Mirror hint, and
-`START_MODE=mirror` is ignored. The standalone worker (`vitalink_mirror.py`, below) does not need the flag.
+`START_MODE=mirror` is ignored. The flag only controls the in-app hotkey: the standalone script `vitalink_mirror.py` (below) is part of the archive and **bypasses the flag**, so running it directly starts the unvalidated Mirror path.
 
 ## Build the Deck package
 
-Mirror ships inside the normal Deck archive (`deck/package.sh`, or a release's `vitalink-<version>-x86_64.tar.gz`).
+Mirror's code is included in the normal Deck archive for developers (`deck/package.sh`, or a release's `vitalink-<version>-x86_64.tar.gz`), but it is not offered as a feature of this release.
 To package it yourself on an x86_64 Linux computer or Steam Deck with Python 3, git and internet access:
 
 ```sh

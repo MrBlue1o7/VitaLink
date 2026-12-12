@@ -1,6 +1,6 @@
 # Vita Link: Steam and GitHub artwork
 
-Black-and-white art approved by Avrey on 2026-12-09: a Vita linked to a Steam Deck by a cable drawn as a heart.
+Black-and-white art approved by MrBlue1o7 on 2026-12-09: a Vita linked to a Steam Deck by a cable drawn as a heart.
 
 | File | Size | Use |
 | --- | --- | --- |

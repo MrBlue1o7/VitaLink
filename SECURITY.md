@@ -1,6 +1,6 @@
 # Security
 
-Vita Link is a hobby project with a kernel plugin on a game console, so please take security and safety reports seriously and privately.
+Vita Link is a hobby project with a kernel plugin on a game console, so security and safety reports are taken seriously and handled privately.
 
 ## Reporting a problem
 

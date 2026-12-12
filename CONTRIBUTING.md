@@ -29,14 +29,17 @@ required if you need `vita-plugin/`.
 
 ## Tests
 
-CI runs these on every push; run them before sending a change.
+CI runs these (and more, see `.github/workflows/ci.yml`) on pushes to `main` and on pull requests; run them before sending a change.
 
 ```sh
 python3 deck/tests/test_controls_v04.py       # USB/Wi-Fi handover, no overlap
 python3 deck/tests/test_mapping_v05.py        # mapping model, mapper, stick conversion
 python3 deck/tests/test_doctor.py             # diagnostics report
 python3 deck/tests/test_protocol_vectors.py   # packet encoder against the shared vectors
-make -C tests test                            # plugin repository
+
+# plugin tests, from the vita-plugin/ submodule (git clone --recursive):
+cd vita-plugin
+make -C tests test                            # plugin host tests
 make -C tests test-vitalink-core              # input core + parser vectors, no VitaSDK
 ```
 

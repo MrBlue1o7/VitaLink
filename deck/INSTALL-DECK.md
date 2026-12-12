@@ -7,12 +7,13 @@ lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
 You need: the Vita set up as described in the main README, the Vita plugged into the Deck (USB-C hub or
 adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.gz` from the releases page. The Vita needs the
-`vitastream_vitalink.skprx` from [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+`vitastream_vitalink.skprx` from [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
 (see the main README, step 1).
 
 ## Install
 1. Copy the archive to the Deck (download it in Desktop Mode, or send it with Warpinator, scp, a USB stick...).
-2. In Desktop Mode, open **Konsole** in the folder with the archive and run:
+2. In Desktop Mode, open **Konsole** (the terminal app, in the application launcher) in the folder with the
+   archive and run:
    ```
    tar xzf vitalink-<version>-x86_64.tar.gz
    ./VitaLink-<version>/install-deck.sh
@@ -48,6 +49,9 @@ keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Stea
 | Select + A | Sharp / smooth scaling |
 | Select + B | Video mode: FULL / SMOOTH / 30 FPS (0.4.2) |
 | Select + D-pad Down | Vita's own screen off / on (0.4.3) |
+| Select + D-pad Up | Visual control mapper (F5 on a keyboard, 0.5) |
+| Select + D-pad Left | Deck touchscreen drives the Vita front / rear touch (F6, 0.5) |
+| Select + D-pad Right | Doctor: why isn't it working? (F7, 0.5) |
 | Hold Select + Start 1.5 s | Quit Vita Link |
 
 Settings live in `~/VitaLink/vitalink.conf` (Vita IP, smooth or sharp, profile, button map, Wi-Fi saver, log).

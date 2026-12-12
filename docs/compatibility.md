@@ -28,7 +28,7 @@ Every row is labelled:
 | Vita | Firmware | Host | Result | Level |
 |---|---|---|---|---|
 | Slim (PCH-2000) | 3.60, Ensō + taiHEN | Steam Deck LCD, SteamOS 3.9.5, USB-C hub | video, audio, USB controls, Wi-Fi fallback, front/rear touch all work | maintainer-reproduced |
-| Slim (PCH-2000) | 3.60 | Mac (upstream vitastream video ceiling work) | video 52-57 FPS at 960x544 depending on port; no Vita Link input layer | maintainer-reproduced (upstream project) |
+| Slim (PCH-2000) | 3.60 | Mac (upstream vitastream video ceiling work) | upstream measurement: video 52-57 FPS at 960x544 depending on port; no Vita Link input layer; not reproduced on a Deck | open |
 | Vita 1000 (OLED) | any | any | not tested | open |
 | PS TV | any | any | not tested; note it has no touch panels, so touch-derived mappings need their own result | open |
 | Slim, 1000 | 3.61-3.74 | any | static matrix covers some of these; no runtime reports | open |
@@ -36,7 +36,7 @@ Every row is labelled:
 | Slim (PCH-2000) | 3.60 | desktop Linux, other distros | not tested; the app needs V4L2, SDL2, libusb and PipeWire's pulse layer | open |
 | any | any | Windows, macOS | not supported: the video and audio paths are Linux-specific | open |
 
-Regenerate the parts that can be checked without hardware with:
+Regenerate the parts that can be checked without hardware with (the two `make` lines run from `vita-plugin/`, the rest from the repository root):
 
 ```sh
 make -C tests test                     # plugin: video, audio, USB, config, installer

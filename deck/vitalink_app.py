@@ -764,7 +764,7 @@ def mouse_to_stick(dx, dy, gain):
 # mean "full down" - BUT only when SDL really reads the Deck through HIDAPI (/dev/hidraw*).
 # v0.5.1b: in Game Mode Steam gives games a *virtual* pad (evdev, /dev/input/event*) that SDL renames
 # "Steam Deck Controller" 28de:1205 from Steam's SteamVirtualGamepadInfo; there -32768 is a real full
-# UP. 0.5.1 unwrapped that too, so full up was sent as full down (maintainer: "up looks held").
+# UP. 0.5.1 unwrapped that too, so full up was sent as full down (reported as "up looks held").
 STEAM_DECK_PADS = {(0x28DE, 0x1205)}   # Valve, Steam Deck built-in controller (HIDAPI driver)
 
 def deck_y_unwrap(value):
