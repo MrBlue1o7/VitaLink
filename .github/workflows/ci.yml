@@ -49,6 +49,10 @@ jobs:
         working-directory: deck
         run: python3 tests/test_deck_pins.py
 
+      - name: Desktop Mode B / Escape does not quit
+        working-directory: deck
+        run: python3 tests/test_desktop_quit.py
+
       - name: Installer keeps the user's settings (same contract, runnable locally)
         working-directory: deck
         run: python3 tests/test_installer_settings.py

@@ -29,8 +29,9 @@ Launch Vita Link **through Steam** (Game Mode, or from your Steam library in Des
 it a gamepad. In Vita Link's controller settings choose the template **Gamepad with Mouse Trackpad**:
 - Right trackpad moves a yellow cursor; clicking it touches the Vita's front screen there.
 - Optional: set Left trackpad click to **Right Mouse Click** = rear touch at the cursor.
-If you start it from Konsole or the app menu outside Steam, Steam's desktop layout may turn buttons into
-keys (B = Esc); Vita Link ignores Esc while a gamepad is connected, but the Steam route is better.
+Steam's Desktop Mode layout can turn the B button into the Escape key. Vita Link does not quit on
+Escape, with or without a gamepad. Close the window, or hold Select + Start for 1.5 seconds.
+(An early build did quit. That path is covered by a test and has not been re-checked on a Deck.)
 
 ## Controls
 | Deck | Vita |

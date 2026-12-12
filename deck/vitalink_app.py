@@ -1201,8 +1201,12 @@ class App:
             else: self.mapper.handle_event(e)
         elif t == sdl2.SDL_KEYDOWN and not e.key.repeat:
             k = e.key.keysym.sym
-            if k == sdl2.SDLK_ESCAPE and self.pad is None: self.running = False  # with a pad (Steam desktop layout maps B to Esc) use Select+Start
-            elif k in (sdl2.SDLK_F11, sdl2.SDLK_f): self.set_fullscreen(not self.fullscreen)
+            # Escape does not quit. In Steam Deck Desktop Mode the desktop layout turns the
+            # B button into the Escape key, and quitting here closed the app on an early build.
+            # The old guard (ignore Escape only while a gamepad is open) missed the case where
+            # Steam never hands the app a gamepad and only sends the key. Close the window, or
+            # hold View + Start for 1.5 s.
+            if k in (sdl2.SDLK_F11, sdl2.SDLK_f): self.set_fullscreen(not self.fullscreen)
             elif k == sdl2.SDLK_F1: self.toggle_overlay()
             elif k == sdl2.SDLK_F2: self.toggle_smooth()
             elif k == sdl2.SDLK_F3: self.cycle_video_mode(time.monotonic())
@@ -1402,7 +1406,7 @@ class App:
                  "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
                  self.screen.hud(),
                  self.input_line[:64] or "SENT --",
-                 "HOLD SELECT+START = EXIT   (PC: F1 F2 F3 F4 F11 ESC)"]
+                 "HOLD SELECT+START 1.5S = EXIT   OR CLOSE THE WINDOW"]
         if getattr(self.a, "experimental_mirror", False):
             lines.insert(lines.index("SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)") + 1,
                          "MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)")

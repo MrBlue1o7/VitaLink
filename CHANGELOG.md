@@ -21,6 +21,11 @@ Linux desktop foundation. On SteamOS, Vita Link is meant to behave as in 0.5.0. 
   gamepad, the Deck's two trackpads, the existing frame-generation launcher tests, and the installer
   keeping your settings.
 
+**Fixes**
+- Pressing B in Steam Deck Desktop Mode could close Vita Link. Steam's desktop layout turns B into
+  the Escape key, and Escape quit the app whenever no gamepad was open. Escape no longer quits.
+  Close the window, or hold Select + Start for 1.5 seconds. Not re-checked on a Deck yet.
+
 **Not checked on hardware with this change**
 - A real Linux Mint PC, the Vita's PipeWire or PulseAudio source name there, and whether that PC needs
   the `video` group or the udev rule.
