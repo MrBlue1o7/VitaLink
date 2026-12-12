@@ -45,6 +45,14 @@ jobs:
         working-directory: deck
         run: python3 tests/test_input_v051.py
 
+      - name: Deck behavior pins (View/Select hotkeys, one pad, two trackpads)
+        working-directory: deck
+        run: python3 tests/test_deck_pins.py
+
+      - name: Installer keeps the user's settings (same contract, runnable locally)
+        working-directory: deck
+        run: python3 tests/test_installer_settings.py
+
       - name: Audio with no real output device (auto_null)
         working-directory: deck
         run: python3 tests/test_audio_v051.py
