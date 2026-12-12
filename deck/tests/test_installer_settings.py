@@ -68,6 +68,10 @@ try:
     doctor = subprocess.run([sys.executable, os.path.join(dest, "vitalink_app.py"), "--doctor"],
                             capture_output=True, text=True, timeout=30)
     check("--doctor still prints a report", "Vita Link doctor" in doctor.stdout, doctor.stdout[-400:])
+    check("a PC is pointed at INSTALL-LINUX.md and not told to add a Non-Steam game",
+          "INSTALL-LINUX.md" in result.stdout and "Add a Non-Steam Game" not in result.stdout, result.stdout[-600:])
+    check("the Linux guide was copied into the install",
+          os.path.isfile(os.path.join(dest, "INSTALL-LINUX.md")))
 finally:
     shutil.rmtree(home, ignore_errors=True)
 
@@ -92,6 +96,60 @@ try:
           and os.access(os.path.join(apps, "vitalink-VitaLink-test.desktop"), os.X_OK))
     check("the old Mirror desktop template is not left in the install",
           not os.path.exists(os.path.join(side, "vitalink-mirror.desktop.in")))
+finally:
+    shutil.rmtree(home, ignore_errors=True)
+
+# ---------------------------------------------------------------- 3. the script never runs sudo, and a missing tool does not abort
+script = open(SCRIPT, encoding="utf-8").read()
+for lineno, line in enumerate(script.splitlines(), 1):
+    stripped = line.strip()
+    if "sudo" not in stripped or stripped.startswith("#"):
+        continue
+    echo_at, sudo_at = stripped.find("echo"), stripped.find("sudo")
+    check("sudo is only inside an echo, line %d" % lineno, echo_at != -1 and echo_at < sudo_at, line)
+check("a missing pactl is explained in plain English", "pactl was not found" in script)
+guide = open(os.path.join(DECK, "INSTALL-LINUX.md"), encoding="utf-8").read()
+check("the Linux guide writes out the udev commands",
+      "sudo cp ~/VitaLink/70-vitalink-vitastream.rules" in guide and "udevadm control --reload-rules" in guide
+      and "usermod -aG video" in guide)
+check("the Linux guide says the installer does not run them", "does not ask for a password" in guide)
+
+home = tempfile.mkdtemp(prefix="vitalink-inst-")
+try:
+    bindir = os.path.join(home, "bin")
+    os.makedirs(bindir)
+    fake = os.path.join(bindir, "python3")
+    with open(fake, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\ncase \" $*\" in\n  *'-V'*|*'--version'*) echo 'Python 3.6.9'; exit 0 ;;\nesac\nexit 1\n")
+    os.chmod(fake, 0o755)
+    dest = os.path.join(home, "VitaLink")
+    os.makedirs(dest)
+    with open(os.path.join(dest, "vitalink.conf"), "w", encoding="utf-8") as f:
+        f.write("PROFILE=shooter\n# mine\n")
+    result = run_install(home, extra_env={"PATH": bindir + ":/usr/bin:/bin"})
+    check("an old Python does not abort the install", result.returncode == 0, result.stderr[-400:] + result.stdout[-400:])
+    check("an old Python gets a plain fix", "too old" in result.stdout and "sudo apt install python3" in result.stdout)
+    kept = open(os.path.join(dest, "vitalink.conf"), encoding="utf-8").read()
+    check("settings are still kept when Python is too old", "PROFILE=shooter" in kept and "# mine" in kept)
+finally:
+    shutil.rmtree(home, ignore_errors=True)
+
+home = tempfile.mkdtemp(prefix="vitalink-inst-")
+try:
+    result = run_install(home, extra_env={"PYTHONPATH": "", "PYTHONNOUSERSITE": "1"})
+    check("missing SDL does not abort the install", result.returncode == 0, result.stderr[-400:] + result.stdout[-600:])
+    check("missing SDL says how to install it", "PySDL2 did not load" in result.stdout and "PySDL2==0.9.17" in result.stdout)
+finally:
+    shutil.rmtree(home, ignore_errors=True)
+
+home = tempfile.mkdtemp(prefix="vitalink-inst-")
+try:
+    osrel = os.path.join(home, "os-release")
+    with open(osrel, "w", encoding="utf-8") as f:
+        f.write("NAME=SteamOS\nID=steamos\n")
+    result = run_install(home, extra_env={"VITALINK_OS_RELEASE": osrel})
+    check("SteamOS still gets the Steam library step", result.returncode == 0 and "Add a Non-Steam Game" in result.stdout,
+          result.stdout[-400:])
 finally:
     shutil.rmtree(home, ignore_errors=True)
 
