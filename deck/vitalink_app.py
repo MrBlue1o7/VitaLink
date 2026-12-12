@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.5.0 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.6.0-dev - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -30,7 +30,7 @@ import vitalink_platform
 import vitalink_usbinput as usbin
 import vitalink_mapping as vmap
 
-VERSION = "0.5.0"
+VERSION = "0.6.0-dev"
 CONTROL_TICK_S = 0.004   # frame-generation mode: control/input tick (about 250 Hz), independent of presents
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB

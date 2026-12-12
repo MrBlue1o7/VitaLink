@@ -83,6 +83,14 @@ def probe_python(context=None):
                   "" if status == OK else "install Python 3.8 or newer")]
 
 
+SDL_REPAIR = (
+    "The window needs PySDL2 and SDL2. A release archive already bundles them in vendor/. "
+    "If you are running from a git checkout, install the same versions: "
+    "python3 -m pip install --user PySDL2==0.9.17 pysdl2-dll==2.32.10 "
+    "On SteamOS, run install-deck.sh again from a release archive."
+)
+
+
 def probe_sdl(context=None):
     try:
         import warnings
@@ -92,9 +100,7 @@ def probe_sdl(context=None):
         sdl2.SDL_GetVersion(version)
         return [Check("sdl", "sdl", OK, "PySDL2 with SDL %d.%d.%d" % (version.major, version.minor, version.patch))]
     except Exception as exc:
-        return [Check("sdl", "sdl", FAIL, "%s: %s" % (type(exc).__name__, exc),
-                      "reinstall with deck/install-deck.sh (the release archive bundles PySDL2 and SDL2), "
-                      "or set VITALINK_SYSTEM_SDL=1 to use the system SDL2")]
+        return [Check("sdl", "sdl", FAIL, "%s: %s" % (type(exc).__name__, exc), SDL_REPAIR)]
 
 
 def _find_vita_device(usbin):
@@ -191,6 +197,39 @@ def probe_usb(context=None):
     return checks
 
 
+def user_in_group(name, groups=None):
+    """True or False when the group exists, None when it does not or cannot be read."""
+    import grp
+    try:
+        gid = grp.getgrnam(name).gr_gid
+    except (KeyError, OSError):
+        return None
+    if groups is None:
+        try:
+            groups = os.getgroups()
+        except OSError:
+            return None
+    return gid in groups
+
+
+def video_permission_repair(dev, in_video_group):
+    """Plain-English fix when opening a camera node is denied. The app never runs these commands."""
+    parts = ["Vita Link could not open the camera %s (permission denied)." % dev]
+    if in_video_group is False:
+        parts.append("Your user is not in the video group. Add yourself, then log out and back in "
+                     "(opening a new terminal is not enough): sudo usermod -aG video \"$USER\"")
+    elif in_video_group is True:
+        parts.append("You are already in the video group. If you were added just now, log out and back in so it takes effect.")
+    else:
+        parts.append("This system has no video group Vita Link could read.")
+    parts.append("The other fix is a udev rule that tags only the Vita for the logged-in desktop session (uaccess). "
+                 "The installer does not run these. From the Vita Link folder: "
+                 "sudo cp 70-vitalink-vitastream.rules /etc/udev/rules.d/ "
+                 "&& sudo udevadm control --reload-rules && sudo udevadm trigger "
+                 "then unplug the Vita and plug it back in. The same commands are in INSTALL-LINUX.md.")
+    return " ".join(parts)
+
+
 def video_nodes():
     """[(device, name, index)] for every V4L2 node, so a report shows what the host really sees."""
     nodes = []
@@ -237,7 +276,7 @@ def probe_video(context=None):
             except OSError as exc:
                 if exc.errno in (errno.EACCES, errno.EPERM):
                     checks.append(Check("capture", "video capture", FAIL, "no permission to open %s" % dev,
-                                        "install the uaccess rule, or add your user to the video group"))
+                                        video_permission_repair(dev, user_in_group("video"))))
                 elif exc.errno == errno.EBUSY:
                     checks.append(Check("capture", "video capture", WARN, "%s is busy" % dev,
                                         "close other programs using the Vita camera (OBS, mpv, a second Vita Link)"))
@@ -250,17 +289,60 @@ def probe_video(context=None):
     return checks
 
 
+def audio_server_name(info_stdout):
+    for line in (info_stdout or "").splitlines():
+        if line.lower().startswith("server name:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def audio_server_kind(server_name):
+    """'PipeWire', 'PulseAudio', or '' when the server name does not say."""
+    low = (server_name or "").lower()
+    if "pipewire" in low:
+        return "PipeWire"
+    if "pulse" in low:
+        return "PulseAudio"
+    return ""
+
+
+def vita_source_name(short_stdout):
+    """The Vita source name vitalink_audio.find_source would pick, from `pactl list short sources` text.
+
+    SteamOS wraps the input as alsa_loopback_device.*. A PC's PipeWire or PulseAudio source is
+    usually alsa_input.*. Monitors are ignored. The exact Mint name has not been seen on hardware.
+    """
+    names = []
+    for line in (short_stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) > 1:
+            names.append(parts[1])
+    vita = [name for name in names if "vitastream" in name.lower() and not name.endswith(".monitor")]
+    for prefix in ("alsa_loopback_device.", "alsa_input."):
+        for name in vita:
+            if name.startswith(prefix):
+                return name
+    return vita[0] if vita else None
+
+
 def probe_audio(context=None):
     context = context or {}
     if context.get("audio_enabled") is False:
         return [Check("audio", "audio", SKIP, "audio is off (AUDIO=off or --no-audio)")]
     if not shutil.which("pactl"):
         return [Check("audio", "audio", WARN, "pactl not found",
-                      "install PipeWire's pulse tools (pipewire-pulse / pulseaudio-utils)")]
+                      "Vita Link routes the Vita's sound with pactl, on PulseAudio and on PipeWire. "
+                      "On Linux Mint or Ubuntu: sudo apt install pulseaudio-utils "
+                      "SteamOS already has it. If pactl is installed but cannot reach a server, "
+                      "PipeWire also needs its Pulse layer (often the package pipewire-pulse). "
+                      "Not checked on a real Mint PC.")]
     info = _run(["pactl", "info"])
     if info is None or info.returncode != 0:
         return [Check("audio", "audio", FAIL, "pactl cannot reach the sound server",
-                      "start PipeWire's pulse layer (on SteamOS: log in to the desktop session)")]
+                      "start PipeWire's pulse layer or PulseAudio for your user "
+                      "(on SteamOS: log in to the desktop session). pactl info should print a Server Name.")]
+    server = audio_server_name(info.stdout)
+    kind = audio_server_kind(server)
     sink = ""
     for line in info.stdout.splitlines():
         if line.lower().startswith("default sink:"):
@@ -270,19 +352,26 @@ def probe_audio(context=None):
                         "a system audio problem, not Vita Link (on the Deck usually the speaker amps failing to wake "
                         "after sleep): reboot, or run systemctl --user restart wireplumber pipewire pipewire-pulse")]
     else:
-        checks = [Check("audio", "audio output", OK if sink else WARN, sink or "no default sink",
+        detail = sink or "no default sink"
+        if kind and sink:
+            detail = "%s (%s)" % (sink, kind)
+        checks = [Check("audio", "audio output", OK if sink else WARN, detail,
                         "" if sink else "pick an output device in the desktop sound settings")]
     sources = _run(["pactl", "list", "short", "sources"])
-    found = None
-    if sources is not None and sources.returncode == 0:
-        for line in sources.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) > 1 and "vitastream" in parts[1].lower():
-                found = parts[1]
-                break
-    checks.append(Check("audio-source", "vita audio source", OK, found) if found else
-                  Check("audio-source", "vita audio source", WARN, "the Vita's USB audio is not visible",
-                        "plug the Vita in and wait a few seconds; check the plugin's speakers setting"))
+    found = vita_source_name(sources.stdout) if sources is not None and sources.returncode == 0 else None
+    if found:
+        detail = "%s (%s)" % (found, kind) if kind else found
+        checks.append(Check("audio-source", "vita audio source", OK, detail))
+    else:
+        where = kind or "PipeWire or PulseAudio"
+        checks.append(Check(
+            "audio-source", "vita audio source", WARN,
+            "the Vita's USB audio is not visible" + ((" on %s" % kind) if kind else ""),
+            "Plug the Vita in and wait a few seconds, and check the plugin's speakers setting. "
+            "Vita Link looks for a source whose name contains \"vitastream\". "
+            "On SteamOS that is usually alsa_loopback_device.*. On %s on a PC it is usually alsa_input.usb-*. "
+            "See the names yourself with: pactl list short sources "
+            "The exact source name on Linux Mint has not been checked on hardware." % where))
     return checks
 
 

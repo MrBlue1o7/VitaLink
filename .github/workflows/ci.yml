@@ -61,6 +61,10 @@ jobs:
         working-directory: deck
         run: python3 tests/test_doctor.py
 
+      - name: Desktop doctor checks (permissions, SDL, Vita audio source)
+        working-directory: deck
+        run: python3 tests/test_doctor_desktop.py
+
       - name: Protocol conformance against the Vita-side parser vectors
         working-directory: deck
         run: python3 tests/test_protocol_vectors.py

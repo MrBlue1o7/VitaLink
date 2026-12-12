@@ -6,7 +6,7 @@
 set -e
 SRC="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DEST="${VITALINK_DEST:-$HOME/VitaLink}"   # v0.5: VITALINK_DEST=~/VitaLink-test installs a side-by-side copy
-echo "== Vita Link installer (v0.5.0)"
+echo "== Vita Link installer (v0.6.0-dev)"
 
 # Python is needed to run the app, not to copy the files.
 PY_OK=0

@@ -2,6 +2,30 @@
 
 ## Vita Link (Steam Deck app)
 
+### 0.6.0-dev
+
+Linux desktop foundation. On SteamOS, Vita Link is meant to behave as in 0.5.0. This is not a release.
+
+**New**
+- A platform check (`deck/vitalink_platform.py`) uses the same `ID=steamos` test as `run-vitalink.sh`.
+  Mirror mode and `run-lsfg.sh` are unchanged on a Steam Deck. On any other computer they are skipped,
+  with one log line and a doctor note. Video, audio and controls still run.
+- `install-deck.sh` also installs on a generic x86_64 Linux PC (Linux Mint first). It still never runs
+  sudo. A missing program is explained, with the command to fix it, and the copy finishes. Commands that
+  need root (the udev rule, the `video` group) are written out in `deck/INSTALL-LINUX.md` for you to run.
+- The doctor explains camera permission (the `video` group and the uaccess udev rule), how to get SDL,
+  and how the Vita audio source is chosen on PipeWire or PulseAudio.
+
+**Tests**
+- Current Deck behavior is pinned before those changes: View/Select hotkeys, opening only the first
+  gamepad, the Deck's two trackpads, the existing frame-generation launcher tests, and the installer
+  keeping your settings.
+
+**Not checked on hardware with this change**
+- A real Linux Mint PC, the Vita's PipeWire or PulseAudio source name there, and whether that PC needs
+  the `video` group or the udev rule.
+- A Steam Deck retest. The new tests lock the Deck path; please still run through a session.
+
 ### 0.5.0 (2026-12-09)
 
 Use the released **vitastream-vitalink v2.3-vl2** plugin. A later plugin build, v2.3-vl3, adds an
