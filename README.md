@@ -47,7 +47,7 @@ power button and choose **Switch to Desktop**.
 
 1. **Vita:** install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11).
 2. **Vita plugin:** download `vitastream_vitalink.skprx` from
-   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
    and copy it to `ur0:tai/` with VitaShell (Select for USB mode). Under `*KERNEL` in `ur0:tai/config.txt`
    add `ur0:tai/vitastream_vitalink.skprx`, comment out any `vitastream.skprx` or `udcd_uvc.skprx` line,
    and reboot the Vita. Hold **L** at power-on to skip plugins if it ever misbehaves.
@@ -107,7 +107,7 @@ it is not the same thing as the plugin's static firmware coverage.
 1. Install [vitacompanion 1.11](https://github.com/devnoname120/vitacompanion/releases/tag/1.11) if you have not already
    (its release has `vitacompanion.suprx` and `vitacompanion_kernel.skprx`; follow that project's README).
 2. Download `vitastream_vitalink.skprx` from
-   [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+   [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
    (check it against that release's `SHA256SUMS`).
 3. Copy it to `ur0:tai/` with [VitaShell](https://github.com/TheOfficialFloW/VitaShell):
    - **USB:** in VitaShell press Select to start USB mode, then copy the file from your computer into `ur0:tai/`.
@@ -372,7 +372,7 @@ This is an early release. Please report what you see (the bug template asks for 
   first 3 seconds (`AUDIO_SETTLE_S`); not yet confirmed on a clean release install. Restarting Vita Link
   clears it.
 - **Audio sometimes fails to start after quick replugs.** The Deck then plays static or nothing while the
-  Vita keeps using its own speakers. The plugin v2.3-vl3 starts audio in its own thread with retries, which
+  Vita keeps using its own speakers. A later plugin build (v2.3-vl3, not released yet) starts audio in its own thread with retries, which
   should fix it; unconfirmed. Workaround: plug the Vita in, wait about 5 seconds, then open Vita Link.
 - **Select+Y (overlay) can freeze the picture when frame generation is on.** Seen once with `run-lsfg.sh`;
   not reproduced or explained. Start with `LSFG_DEBUG=1` and send `last-run.log` if it happens.

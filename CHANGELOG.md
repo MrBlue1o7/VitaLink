@@ -4,7 +4,8 @@
 
 ### 0.5.0 (2026-12-09)
 
-Works best with the **vitastream-vitalink v2.3-vl3** plugin (the audio-start fix below is in the plugin).
+Use the released **vitastream-vitalink v2.3-vl2** plugin. A later plugin build, v2.3-vl3, adds an
+audio-start fix (see audio fixes below) but is not released yet.
 Tested on one setup so far: PS Vita Slim (PCH-2000), firmware 3.60, Deck LCD, SteamOS 3.9.5, USB-C hub.
 
 **New**

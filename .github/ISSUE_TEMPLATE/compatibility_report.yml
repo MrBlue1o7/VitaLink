@@ -20,7 +20,7 @@ body:
     id: plugin
     attributes:
       label: Plugin release and SHA-256
-      placeholder: vitastream-vitalink v2.3-vl3, <sha256 from the release page>
+      placeholder: vitastream-vitalink v2.3-vl2, <sha256 from the release page>
     validations:
       required: true
   - type: input

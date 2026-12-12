@@ -7,7 +7,7 @@ lives in `~/VitaLink`, so SteamOS updates won't remove it.
 
 You need: the Vita set up as described in the main README, the Vita plugged into the Deck (USB-C hub or
 adapter + micro-USB cable on the Vita Slim), and `vitalink-<version>-x86_64.tar.gz` from the releases page. The Vita needs the
-`vitastream_vitalink.skprx` from [vitastream-vitalink v2.3-vl3](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl3)
+`vitastream_vitalink.skprx` from [vitastream-vitalink v2.3-vl2](https://github.com/MrBlue1o7/vitastream-vitalink/releases/tag/v2.3-vl2)
 (see the main README, step 1).
 
 ## Install

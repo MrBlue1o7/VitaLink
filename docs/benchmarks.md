@@ -23,7 +23,7 @@ Recorded so a measurement can be attributed to one machine:
 | Host | Steam Deck LCD, SteamOS 3.9.5 |
 | Vita | PS Vita Slim (PCH-2000), firmware 3.60, Ensō + taiHEN |
 | Input injection | vitacompanion 1.11 (kernel ABI 3) |
-| Plugin | vitastream-vitalink v2.3-vl2 (`bcdDevice 0x0101`); the current plugin release, v2.3-vl3, has not been measured here |
+| Plugin | vitastream-vitalink v2.3-vl2 (`bcdDevice 0x0101`); v2.3-vl3 is not released yet |
 | Link | USB-C hub, micro-USB cable to the Vita |
 | App | Vita Link (see each row for the version) |
 
