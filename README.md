@@ -140,6 +140,17 @@ If the Vita ever fails to boot after a plugin change, hold **L** while powering 
 
 Full details: [deck/INSTALL-DECK.md](deck/INSTALL-DECK.md).
 
+### Linux PC (x86_64, Linux Mint first)
+
+The same `install-deck.sh` installs into your home folder on a normal Linux PC. It never runs
+`sudo`. If Python, SDL, libusb or `pactl` is missing, it prints the command to fix that and
+continues. Root steps (the udev rule, the `video` group) are written out for you in
+[deck/INSTALL-LINUX.md](deck/INSTALL-LINUX.md).
+
+This path is new and **has not been tried on a real Mint PC with a Vita**. Mirror mode and frame
+generation (`run-lsfg.sh`) stay Steam Deck features: on a PC they are skipped, with a log line and
+a doctor note. Video, audio and controls are what you get.
+
 ## Controls
 
 | Deck | Vita |

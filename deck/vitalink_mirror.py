@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "vendor"))
 sys.path.insert(0, HERE)
 
-VERSION = "0.5.0"
+VERSION = "0.6.0-dev"
 VID, PID = 0x054C, 0x1337
 IF_CLASS, IF_SUBCLASS, IF_PROTOCOL = 0xFF, ord("V"), ord("L")
 INTERFACE = 4           # the vendor input interface, shared with Vita Link's control packets
@@ -1083,6 +1083,13 @@ def main(argv=None):
                         help="worker mode: stop when the Vita is gone or holds SELECT+START for 2 s")
     parser.add_argument("--duration", type=float, default=0, help="stop after this many seconds")
     args = parser.parse_args(argv)
+    # Mirror captures the Deck's screen (gamescope / a Deck session). On any other
+    # computer, say so and exit. --dry-run stays available so CI can exercise the pipeline.
+    if not args.dry_run:
+        import vitalink_platform
+        if not vitalink_platform.deck_feature_allowed("mirror"):
+            print(vitalink_platform.skip_line("mirror"), flush=True)
+            return 0
     try:
         size = tuple(int(v) for v in args.size.lower().split("x"))
         assert len(size) == 2 and 64 <= size[0] <= 960 and 64 <= size[1] <= 544

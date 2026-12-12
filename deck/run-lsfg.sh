@@ -47,6 +47,14 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
+# Frame generation needs Decky on a Steam Deck. Same test as run-vitalink.sh (ID=steamos).
+# VITALINK_OS_RELEASE is only for tests: it names a stand-in os-release file.
+OSREL="${VITALINK_OS_RELEASE:-/etc/os-release}"
+if ! grep -qi '^ID=steamos' "$OSREL" 2>/dev/null; then
+  echo "run-lsfg: frame generation is a Steam Deck feature (this computer is not SteamOS). Starting without it." >&2
+  exec "$@"
+fi
+
 LAUNCHER="$(setting LSFG_LAUNCHER "$HOME/lsfg")"
 if [ ! -x "$LAUNCHER" ]; then
   echo "run-lsfg: $LAUNCHER not found or not executable (Decky LSFG-VK not set up?): starting without frame generation" >&2

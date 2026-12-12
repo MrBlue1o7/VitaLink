@@ -31,11 +31,18 @@ KEYS = ("LSFG_ZINK", "LSFG_KOPPER_DRI2", "LSFG_FPS", "LSFG_LAUNCHER", "VITALINK_
 XDG = os.path.join(tmp, "xdg")                      # nothing under here unless a test makes it
 PRIV = os.path.join(tmp, "private.toml")
 
+# These checks pin Deck behavior. Point os-release at SteamOS so the v0.6 platform
+# gate leaves frame generation on, the same as a real Deck. A non-Deck skip is
+# tested further down.
+STEAMOS_OS = os.path.join(tmp, "os-release-steamos")
+open(STEAMOS_OS, "w").write("NAME=SteamOS\nID=steamos\n")
+
 def run(cmd, env=None, conf_text=None, launcher=fake):
     e = {k: v for k, v in os.environ.items() if k not in KEYS}
     e["VITALINK_CONF"] = conf
     e["XDG_CONFIG_HOME"] = XDG                      # never read or write the real ~/.config/lsfg-vk
     e["LSFG_PRIVATE_CONFIG"] = PRIV
+    e["VITALINK_OS_RELEASE"] = STEAMOS_OS
     if launcher is not None: e["LSFG_LAUNCHER"] = launcher
     e.update(env or {})
     open(conf, "w").write(conf_text or "")
@@ -212,5 +219,16 @@ check("run-vitalink.sh knows nothing about frame generation (feature is off unle
       "LSFG" not in open(os.path.join(HERE, "run-vitalink.sh")).read())
 ex = open(os.path.join(HERE, "vitalink.conf.example")).read()
 check("conf example documents the new settings", all(k in ex for k in ("#LSFG_FIFO=", "#LSFG_MULTIPLIER=", "#LSFG_PACED=", "#LSFG_DEBUG=")))
+
+# Not a Deck: the command still runs, with none of the frame-generation environment.
+mint = os.path.join(tmp, "os-release-mint")
+open(mint, "w").write('NAME="Linux Mint"\nID=linuxmint\nID_LIKE=ubuntu\n')
+r = run(["env"], env={"VITALINK_OS_RELEASE": mint})
+m = envmap(r)
+check("not SteamOS: the command still runs", r.returncode == 0 and "PATH" in m, r.stderr)
+check("not SteamOS: no Zink, no marker, Decky script not used",
+      "MESA_LOADER_DRIVER_OVERRIDE" not in m and "VITALINK_LSFG" not in m and "FAKE-LSFG-RAN" not in r.stdout, m)
+check("not SteamOS: the log says frame generation is a Steam Deck feature",
+      "Steam Deck feature" in r.stderr and "not SteamOS" in r.stderr, r.stderr)
 
 print("OK: %d checks" % len(ok))

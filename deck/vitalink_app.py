@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Vita Link v0.5.0 - see the PS Vita screen (vitastream USB video/audio) and control the Vita
+# Vita Link v0.6.0-dev - see the PS Vita screen (vitastream USB video/audio) and control the Vita
 # over the same USB cable (vitastream-vitalink plugin) or over Wi-Fi (vitacompanion),
 # from a Steam Deck or a Linux PC.
 #
@@ -26,10 +26,11 @@ import sdl2
 sys.path.insert(0, HERE)
 from vitalink_audio import AudioRoute
 from vitalink_mirror_mode import MirrorWorker
+import vitalink_platform
 import vitalink_usbinput as usbin
 import vitalink_mapping as vmap
 
-VERSION = "0.5.0"
+VERSION = "0.6.0-dev"
 CONTROL_TICK_S = 0.004   # frame-generation mode: control/input tick (about 250 Hz), independent of presents
 VITA_W, VITA_H = 960, 544
 # Sizes vitastream offers at 60 fps (NV12). 960x544 needs ~47 MB/s, more than the Vita's ~41-45 MB/s USB
@@ -1200,8 +1201,12 @@ class App:
             else: self.mapper.handle_event(e)
         elif t == sdl2.SDL_KEYDOWN and not e.key.repeat:
             k = e.key.keysym.sym
-            if k == sdl2.SDLK_ESCAPE and self.pad is None: self.running = False  # with a pad (Steam desktop layout maps B to Esc) use Select+Start
-            elif k in (sdl2.SDLK_F11, sdl2.SDLK_f): self.set_fullscreen(not self.fullscreen)
+            # Escape does not quit. In Steam Deck Desktop Mode the desktop layout turns the
+            # B button into the Escape key, and quitting here closed the app on an early build.
+            # The old guard (ignore Escape only while a gamepad is open) missed the case where
+            # Steam never hands the app a gamepad and only sends the key. Close the window, or
+            # hold View + Start for 1.5 s.
+            if k in (sdl2.SDLK_F11, sdl2.SDLK_f): self.set_fullscreen(not self.fullscreen)
             elif k == sdl2.SDLK_F1: self.toggle_overlay()
             elif k == sdl2.SDLK_F2: self.toggle_smooth()
             elif k == sdl2.SDLK_F3: self.cycle_video_mode(time.monotonic())
@@ -1401,7 +1406,7 @@ class App:
                  "SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)",
                  self.screen.hud(),
                  self.input_line[:64] or "SENT --",
-                 "HOLD SELECT+START = EXIT   (PC: F1 F2 F3 F4 F11 ESC)"]
+                 "HOLD SELECT+START 1.5S = EXIT   OR CLOSE THE WINDOW"]
         if getattr(self.a, "experimental_mirror", False):
             lines.insert(lines.index("SELECT+B VIDEO MODE (FULL / SMOOTH / 30 FPS)") + 1,
                          "MODE VITA -> DECK   SELECT+R1 = MIRROR (DECK -> VITA)")
@@ -1455,12 +1460,25 @@ class App:
             self.cap = None
         self.have_frame = False
 
+    def _mirror_skipped(self, now):
+        """Mirror stays off, with one plain log line. Stopping an already-running worker is separate."""
+        line = vitalink_platform.skip_line("mirror")
+        print(line, flush=True)
+        if self.logger: self.logger(line)
+        self.toast, self.toast_until = "MIRROR IS A STEAM DECK FEATURE", now + 4
+
     def toggle_mirror(self, now):
         """View/Select + R1, F9: Mirror on (worker starts, window closes back to Steam) or off."""
-        if self.mirror_on: self.stop_mirror(now)       # a worker left running by an earlier run can always be stopped
-        elif not getattr(self.a, "experimental_mirror", False):
+        if self.mirror_on:
+            self.stop_mirror(now)       # a worker left running by an earlier run can always be stopped
+            return
+        if not vitalink_platform.deck_feature_allowed("mirror"):
+            self._mirror_skipped(now)
+            return
+        if not getattr(self.a, "experimental_mirror", False):
             self.toast, self.toast_until = "MIRROR ISN'T IN THIS RELEASE", now + 3
-        else: self.start_mirror(now)
+            return
+        self.start_mirror(now)
 
     MIRROR_WAIT_S = 10.0     # worker start: capture (up to 5 s for the first frame) + USB
 
@@ -1480,6 +1498,9 @@ class App:
         return None
 
     def start_mirror(self, now):
+        if not vitalink_platform.deck_feature_allowed("mirror"):
+            self._mirror_skipped(now)
+            return
         if self.mapper is not None:
             return
         self.doctor = None
