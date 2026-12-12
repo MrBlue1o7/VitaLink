@@ -65,6 +65,10 @@ jobs:
         working-directory: deck
         run: python3 tests/test_protocol_vectors.py
 
+      - name: Platform gate (SteamOS vs other Linux)
+        working-directory: deck
+        run: python3 tests/test_platform.py
+
       - name: Frame-generation launcher (run-lsfg.sh)
         working-directory: deck
         run: |

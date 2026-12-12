@@ -1083,6 +1083,13 @@ def main(argv=None):
                         help="worker mode: stop when the Vita is gone or holds SELECT+START for 2 s")
     parser.add_argument("--duration", type=float, default=0, help="stop after this many seconds")
     args = parser.parse_args(argv)
+    # Mirror captures the Deck's screen (gamescope / a Deck session). On any other
+    # computer, say so and exit. --dry-run stays available so CI can exercise the pipeline.
+    if not args.dry_run:
+        import vitalink_platform
+        if not vitalink_platform.deck_feature_allowed("mirror"):
+            print(vitalink_platform.skip_line("mirror"), flush=True)
+            return 0
     try:
         size = tuple(int(v) for v in args.size.lower().split("x"))
         assert len(size) == 2 and 64 <= size[0] <= 960 and 64 <= size[1] <= 544

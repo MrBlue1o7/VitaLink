@@ -28,6 +28,12 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import warnings
 warnings.filterwarnings("ignore")
+# These pins are Deck behavior. Tell the platform gate this is SteamOS so
+# View+R1 still shows the release message, as it does on a Deck with Mirror hidden.
+_steamos = tempfile.NamedTemporaryFile("w", delete=False, prefix="vitalink-os-")
+_steamos.write("NAME=SteamOS\nID=steamos\n")
+_steamos.close()
+os.environ["VITALINK_OS_RELEASE"] = _steamos.name
 import sdl2
 import vitalink_app as app
 

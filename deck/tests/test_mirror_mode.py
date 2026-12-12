@@ -145,6 +145,13 @@ except subprocess.TimeoutExpired: p.kill(); out = b"timeout"
 check("SIGTERM (systemctl stop): exit 0, no traceback", p.returncode == 0 and b"Traceback" not in out, out[-300:])
 
 # ---------------------------------------------------------------- 5. the app: switching order and states
+# These checks are the Deck path. Point os-release at SteamOS so the v0.6 platform
+# gate leaves Mirror enabled, the same as on a real Deck. The non-Deck skip is
+# tests/test_platform.py. Assertions below are unchanged.
+_steamos = tempfile.NamedTemporaryFile("w", delete=False, prefix="vitalink-os-")
+_steamos.write("NAME=SteamOS\nID=steamos\n")
+_steamos.close()
+os.environ["VITALINK_OS_RELEASE"] = _steamos.name
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import vitalink_app as app
 order = []

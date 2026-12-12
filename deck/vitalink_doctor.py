@@ -12,7 +12,7 @@ OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
 SEVERITY = {OK: 1, WARN: 2, FAIL: 3, SKIP: 0}
 VITA_VID, VITA_PID = 0x054C, 0x1337
 DISPLAY_MIN_BCD = 0x0101
-PROBE_ORDER = ("python", "sdl", "usb", "video", "audio", "controls", "config")
+PROBE_ORDER = ("python", "platform", "sdl", "usb", "video", "audio", "controls", "config")
 
 
 class Check:
@@ -61,6 +61,19 @@ def _num(value, fmt="%.0f"):
         return fmt % float(value)
     except (TypeError, ValueError):
         return "--"
+
+
+def probe_platform(context=None):
+    """Steam Deck features (Mirror, frame generation) and whether this computer is one."""
+    import vitalink_platform as plat
+    names = ", ".join(plat.feature_blurb(name) for name in plat.deck_only_features())
+    if plat.is_steamos():
+        return [Check("platform", "platform", OK,
+                      "SteamOS. Deck-only features stay available: %s" % names)]
+    return [Check("platform", "platform", SKIP,
+                  "not SteamOS, so Deck-only features are skipped: %s" % names,
+                  "This is normal on a Linux PC. Video, audio and controls are unchanged. "
+                  "Mirror and frame generation stay on the Steam Deck.")]
 
 
 def probe_python(context=None):
@@ -319,6 +332,7 @@ def probe_config(context=None):
 
 
 PROBES = {
+    "platform": probe_platform,
     "python": probe_python,
     "sdl": probe_sdl,
     "usb": probe_usb,
