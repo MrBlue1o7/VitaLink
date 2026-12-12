@@ -136,9 +136,21 @@ finally:
 
 home = tempfile.mkdtemp(prefix="vitalink-inst-")
 try:
-    result = run_install(home, extra_env={"PYTHONPATH": "", "PYTHONNOUSERSITE": "1"})
-    check("missing SDL does not abort the install", result.returncode == 0, result.stderr[-400:] + result.stdout[-600:])
-    check("missing SDL says how to install it", "PySDL2 did not load" in result.stdout and "PySDL2==0.9.17" in result.stdout)
+    # CI installs PySDL2 into the interpreter's site-packages, so clearing
+    # PYTHONPATH or PYTHONNOUSERSITE still leaves a working import. A stub
+    # package earlier on the path makes `import sdl2` fail for real. The
+    # installer must then say how to install it, and still exit 0.
+    hide = os.path.join(home, "hide-sdl")
+    os.makedirs(os.path.join(hide, "sdl2"))
+    with open(os.path.join(hide, "sdl2", "__init__.py"), "w", encoding="utf-8") as f:
+        f.write("raise ImportError('sdl2 hidden so the installer check can be tested')\n")
+    parent_path = os.pathsep.join(p for p in sys.path if p)
+    result = run_install(home, extra_env={"PYTHONPATH": hide + os.pathsep + parent_path})
+    check("missing SDL does not abort the install", result.returncode == 0, result.stderr[-400:] + result.stdout[-800:])
+    check("missing SDL says how to install it",
+          "PySDL2 did not load" in result.stdout and "PySDL2==0.9.17" in result.stdout, result.stdout)
+    check("missing SDL does not claim SDL loaded",
+          "SDL " not in result.stdout.split("PySDL2 did not load", 1)[0], result.stdout)
 finally:
     shutil.rmtree(home, ignore_errors=True)
 
